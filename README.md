@@ -1,17 +1,30 @@
 # flipjump
 
-Adaptation of the legendary jump-and-run game for Flipper Zero, written in C.
+Doodle Jump для Flipper Zero в вертикальной ориентации (корпус повернут по часовой).
 
-## About
+Монорепа:
 
-A Flipper Zero external application (`.fap`): a minimal jumping game built with the Flipper firmware app SDK.
+- `rust/` — актуальная версия на Rust:
+  - `core/` — игровая логика без привязки к платформе, host-тесты (`cargo test -p flipjump-core`)
+  - `fap/` — платформенный слой для Flipper (no_std, crate `flipperzero` 0.16, API 87.1)
+- `c/` — оригинальная C-версия (reference, собирается через ufbt)
+- `docs/` — ресерч и заметки
+- `assets/` — общие ассеты
 
-## Building
+## Сборка Rust-версии
 
-Builds with the standard Flipper Zero firmware toolchain (ufbt):
-
-```console
-$ ufbt
+```sh
+cd rust
+rustup target add thumbv7em-none-eabihf
+cargo test -p flipjump-core                                    # тесты ядра на хосте
+cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 ```
 
-The compiled `.fap` is placed on the SD card in `apps/Games` or launched directly via `ufbt launch`.
+Готовый `.fap`: `rust/target/thumbv7em-none-eabihf/release/flipjump`.
+Заливка на устройство: `ufbt` scripts/runfap.py или вручную в `/ext/apps/Games/flipjump.fap`.
+
+## Геймплей
+
+Прыгай по платформам вверх. Статические, движущиеся и ломающиеся платформы,
+пружины на части платформ, рекорд сохраняется на SD (`/ext/apps_data/flipjump/highscore`).
+Стрелки — движение, OK — старт/рестарт, Back — выход.
