@@ -1,4 +1,4 @@
-#include "flipperjump.h"
+#include "flipjump.h"
 #include <gui/gui.h>
 #include <gui/view_port.h>
 #include <input/input.h>
@@ -343,7 +343,7 @@ static void main_menu_render_callback(Canvas* canvas, void* context) {
     
     // Название игры
     canvas_set_font(canvas, FontPrimary);
-    canvas_draw_str_aligned(canvas, SCREEN_WIDTH / 2, 36, AlignCenter, AlignTop, "Flipper Jump");
+    canvas_draw_str_aligned(canvas, SCREEN_WIDTH / 2, 36, AlignCenter, AlignTop, "Flip Jump");
     
     // Кнопка старта
     canvas_set_font(canvas, FontSecondary);
@@ -397,7 +397,7 @@ static void loading_render_callback(Canvas* canvas, void* context) {
     
     // Название игры по центру
     canvas_set_font(canvas, FontPrimary);
-    canvas_draw_str_aligned(canvas, SCREEN_WIDTH / 2, 20, AlignCenter, AlignTop, "Flipper Jump");
+    canvas_draw_str_aligned(canvas, SCREEN_WIDTH / 2, 20, AlignCenter, AlignTop, "Flip Jump");
     
     // Полоса загрузки
     int bar_width = 100;
@@ -439,7 +439,7 @@ static void show_loading_screen(Gui* gui) {
     view_port_free(viewport);
 }
 
-void flipperjump_start(void) {
+void flipjump_start(void) {
     // Инициализация генератора случайных чисел
     srand(furi_get_tick());
     

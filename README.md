@@ -1,4 +1,4 @@
-# flipperzero-jump
+# flipjump
 
 Adaptation of the legendary jump-and-run game for Flipper Zero, written in C.
 
