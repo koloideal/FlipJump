@@ -1,0 +1,18 @@
+[package]
+name = "flipjump-fap"
+description = "flipjump Flipper Zero application (.fap)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autobins = false
+
+[[bin]]
+name = "flipjump"
+path = "src/main.rs"
+
+[dependencies]
+flipjump-core = { path = "../core" }
+flipperzero = { version = "0.16.0" }
+flipperzero-sys = { version = "0.16.0" }
+flipperzero-rt = { version = "0.16.0" }
+flipperzero-alloc = { version = "0.16.0" }

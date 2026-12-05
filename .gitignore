@@ -1,8 +1,7 @@
-dist/*
-.vscode
-.clang-format
-.clangd
-.editorconfig
-.env
-.ufbt
-.kiro
+# Rust
+rust/target/
+# ufbt / C build artifacts
+c/dist/
+c/.ufbt*
+# бэкап NFC-метки — приватные данные, не для публичного репо
+docs/flipper-backup/

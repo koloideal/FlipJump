@@ -1,0 +1,8 @@
+[package]
+name = "flipjump-core"
+description = "Host-testable game logic core for flipjump (no_std)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
