@@ -164,7 +164,7 @@ unsafe fn stats_centered(canvas: *mut sys::Canvas, high: u32, coins: u32, y: i32
         x += hw + 4;
         cline(canvas, x, y - 6, x, y);
         x += 5;
-        coin(canvas, x + 3, y - 2);
+        coin(canvas, x + 3, y - 3);
         sys::canvas_draw_str(canvas, x + 8, y, cp);
     }
 }
@@ -179,7 +179,7 @@ unsafe fn coin_count_centered(canvas: *mut sys::Canvas, value: u32, y: i32) {
         // группа: иконка(6) + зазор(2) + число
         let total = 6 + 2 + nw;
         let x0 = (W - total) / 2;
-        coin(canvas, x0 + 3, y - 2);
+        coin(canvas, x0 + 3, y - 3);
         sys::canvas_draw_str(canvas, x0 + 8, y, ptr);
     }
 }
@@ -364,20 +364,23 @@ unsafe fn draw_menu(canvas: *mut sys::Canvas, snap: &Snapshot) {
         // скролл: на подъеме 24px за 32 кадра, на падении заморожен
         let scroll = cycle * 24 + (ph.min(32) * 3) / 4;
         for k in 0..3i32 {
-            let py = 40 + ((k * 24 + scroll) % 72);
-            if py < 44 || py > 92 {
+            let py = 34 + ((k * 24 + scroll) % 72);
+            if py < 38 || py > 86 {
                 continue;
             }
             cbox(canvas, 43, py, 20, 2);
         }
-        // джампер: касание плитки в конце цикла (ноги на y=88)
+        // джампер: касание плитки в конце цикла (ноги на y=82),
+        // плюс легкий свинг влево-вправо (треугольная волна +-4px)
         let feet = if ph < 32 {
-            88 - (10 * ph) / 32 // подъем 88 -> 78
+            82 - (10 * ph) / 32 // подъем 82 -> 72
         } else {
             let q = ph - 32;
-            78 + (10 * q * q) / 1024 // падение 78 -> 88
+            72 + (10 * q * q) / 1024 // падение 72 -> 82
         };
-        player(canvas, 48, feet - 10, snap.skin_selected);
+        let st = anim % 128;
+        let sway = if st < 64 { st / 8 - 4 } else { 12 - st / 8 }; // -4..+4
+        player(canvas, 48 + sway, feet - 10, snap.skin_selected);
 
         // ---- пункты меню: левая колонка с иконками ----
         for (i, item) in MENU_ITEMS.iter().enumerate() {
@@ -437,7 +440,7 @@ unsafe fn draw_game(canvas: *mut sys::Canvas, snap: &Snapshot) {
             let (xi, yi) = (x as i32, y as i32);
             match kind {
                 0 => {
-                    cbox(canvas, xi, yi, 20, 4);
+                    cbox(canvas, xi, yi, 20, 2);
                 }
                 1 => {
                     cframe(canvas, xi, yi, 20, 4);
@@ -487,7 +490,7 @@ unsafe fn draw_game(canvas: *mut sys::Canvas, snap: &Snapshot) {
         let ptr = buf.as_ptr() as *const core::ffi::c_char;
         let nw = cw(canvas, ptr);
         right_aligned(canvas, ptr, 9, 62);
-        coin(canvas, 62 - nw - 5, 6);
+        coin(canvas, 62 - nw - 5, 5);
     }
 }
 
@@ -532,10 +535,16 @@ unsafe fn draw_pause(canvas: *mut sys::Canvas, snap: &Snapshot) {
         banner(canvas, c"paused".as_ptr(), 16);
 
         sys::canvas_set_font(canvas, sys::FontSecondary);
-        // счет текущего забега
+        // счет текущего забега с подписью
         let mut buf = [0u8; 12];
         crate::fmt_u32(snap.score, &mut buf);
-        centered(canvas, buf.as_ptr() as *const core::ffi::c_char, 50);
+        let lp = c"score: ".as_ptr();
+        let np = buf.as_ptr() as *const core::ffi::c_char;
+        let lw = cw(canvas, lp);
+        let nw2 = cw(canvas, np);
+        let x0 = (W - lw - nw2) / 2;
+        sys::canvas_draw_str(canvas, x0, 50, lp);
+        sys::canvas_draw_str(canvas, x0 + lw, 50, np);
 
         for (i, item) in PAUSE_ITEMS.iter().enumerate() {
             let y = 66 + (i as i32) * 14;
