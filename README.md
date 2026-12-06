@@ -8,16 +8,12 @@
 
 ## 📱 Screenshots
 
-<table>
-  <tr>
-    <td><img src="assets/menu.png" width="180"></td>
-    <td><img src="assets/game.png" width="180"></td>
-  </tr>
-  <tr>
-    <td><img src="assets/skins.png" width="180"></td>
-    <td><img src="assets/settings.png" width="180"></td>
-  </tr>
-</table>
+<p>
+  <img src="assets/menu.png" width="150">
+  <img src="assets/game.png" width="150">
+  <img src="assets/skins.png" width="150">
+  <img src="assets/settings.png" width="150">
+</p>
 
 ## ✨ Features
 
