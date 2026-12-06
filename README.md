@@ -21,7 +21,7 @@ The game exists twice: as a `no_std` Rust crate and as a pure C application, sha
 
 ## 📥 Installing
 
-Download the `.fap` (Rust or C build — your choice, they're identical) from [Actions](../../actions) artifacts or build it yourself, then copy it to `apps/Games/` on your Flipper's SD card. Built for **Momentum firmware** (API 87.1).
+Download the `.fap` from the [latest release](../../releases) or build it yourself, then copy it to `apps/Games/` on your Flipper's SD card. Requires firmware API 86.0+ — runs on official firmware 1.3.4 and up, as well as Momentum, Unleashed and other forks.
 
 ## 🔨 Building
 
@@ -35,9 +35,11 @@ cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 C (requires [ufbt](https://github.com/flipperdevices/flipperzero-ufbt)):
 
 ```console
-ufbt update --index-url=https://up.momentum-fw.dev/firmware/directory.json
+ufbt update --hw-target 7 --url "https://update.flipperzero.one/builds/firmware/1.3.4/flipper-z-f7-sdk-1.3.4.zip"
 cd c && ufbt
 ```
+
+The pinned official 1.3.4 SDK stamps the lowest practical API version (86.0) — the build is plain official firmware API, no fork-specific features. The code also compiles cleanly against the latest release SDK (`ufbt update --channel release`).
 
 Run the core tests on the host:
 
@@ -46,12 +48,6 @@ cd rust && cargo test -p flipjump-core --target x86_64-unknown-linux-gnu
 cd c/hosttest && gcc -O2 -o test_core test_core.c ../core/game.c -lm && ./test_core
 ```
 
-## 🎮 Controls
-
-- **D-pad** (rotated): move, navigate menus
-- **OK**: start, shoot, select
-- **Back**: pause, back, exit
-
 ---
 
-*powered by kolo*
+<p align="center"><i>powered by kolo 🦀</i></p>

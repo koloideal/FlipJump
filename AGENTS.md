@@ -13,9 +13,10 @@ cargo test -p flipjump-core --target x86_64-unknown-linux-gnu   # тесты я�
 cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 # .fap: rust/target/thumbv7em-none-eabihf/release/flipjump
 
-# C-версия: cd c && ufbt  (готовый dist/flipjump_c.fap)
-# ufbt должен быть на Momentum SDK (API 87.1 = прошивка устройства), иначе алерт APP>FW:
-#   ufbt update --index-url=https://up.momentum-fw.dev/firmware/directory.json
+# C-версия: cd c && ufbt  (готовый dist/flipjump.fap)
+# ufbt пинится на официальный SDK 1.3.4 (API 86.0 — минимальный практичный, иначе алерт APP>FW):
+#   ufbt update --hw-target 7 --url "https://update.flipperzero.one/builds/firmware/1.3.4/flipper-z-f7-sdk-1.3.4.zip"
+# Против latest official SDK тоже обязано собираться (CI матрица compat+latest).
 # host-тесты C-ядра: cd c/hosttest && gcc -O2 -o test_core test_core.c ../core/game.c -lm && ./test_core
 # деплой (нужен venv с pyserial+colorlog, ufbt-скрипты в ~/.ufbt/current/scripts):
 fuser -k /dev/ttyACM0 2>/dev/null; sleep 1
