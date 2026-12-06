@@ -13,7 +13,7 @@ pub struct SaveData {
     pub vibro_on: bool,
     pub skin: u8,
     /// битовая маска купленных скинов (бит 0 всегда установлен)
-    pub owned: u8,
+    pub owned: u32,
 }
 
 impl SaveData {
@@ -44,7 +44,7 @@ pub fn load() -> SaveData {
                     "sound" => d.sound_on = val != "0",
                     "vibro" => d.vibro_on = val != "0",
                     "skin" => d.skin = val.parse().unwrap_or(0),
-                    "owned" => d.owned = (val.parse().unwrap_or(1) as u8) | 1,
+                    "owned" => d.owned = val.parse().unwrap_or(1u32) | 1,
                     _ => {}
                 }
             }

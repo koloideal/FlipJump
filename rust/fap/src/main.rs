@@ -36,6 +36,7 @@ pub const SCENE_PLAYING: u8 = 1;
 pub const SCENE_GAME_OVER: u8 = 2;
 pub const SCENE_SHOP: u8 = 3;
 pub const SCENE_SETTINGS: u8 = 4;
+pub const SCENE_PAUSE: u8 = 5;
 
 const MENU_ITEMS: u8 = 3;
 
@@ -78,7 +79,7 @@ pub struct Snapshot {
     pub shop_scroll: i32,
     // меню/магазин/настройки
     pub menu_cursor: u8,
-    pub skin_owned: u8,
+    pub skin_owned: u32,
     pub skin_selected: u8,
     pub sound_on: bool,
     pub vibro_on: bool,
@@ -118,7 +119,11 @@ struct Shared {
     keys: AtomicU8,
     /// бит0 = ok, бит1 = back, бит2 = nav up, бит3 = nav down
     events: AtomicU8,
-    snap: Snapshot,
+    /// double buffer: главный поток пишет неактивную копию и атомарно
+    /// переключает индекс — tearing исключен (иначе полу-старые float
+    /// дают мусорные координаты и артефакты вроде вертикальных полос)
+    snap: [Snapshot; 2],
+    snap_active: AtomicU8,
 }
 
 /// Ввод напрямую из input-сервиса. Ремап вертикали (корпус по часовой):
@@ -167,7 +172,8 @@ pub unsafe extern "C" fn draw_callback(canvas: *mut sys::Canvas, context: *mut c
             return;
         }
         let sh = &*(context as *const Shared);
-        let snap = sh.snap;
+        let idx = sh.snap_active.load(Ordering::Relaxed) as usize;
+        let snap = sh.snap[idx];
         draw::draw(canvas, &snap);
     }
 }
@@ -185,7 +191,8 @@ fn main(_args: Option<&CStr>) -> i32 {
         let shared = Box::leak(Box::new(Shared {
             keys: AtomicU8::new(0),
             events: AtomicU8::new(0),
-            snap: Snapshot::EMPTY,
+            snap: [Snapshot::EMPTY, Snapshot::EMPTY],
+            snap_active: AtomicU8::new(0),
         }));
         let ctx = shared as *mut Shared as *mut c_void;
 
@@ -255,6 +262,10 @@ fn main(_args: Option<&CStr>) -> i32 {
                         }
                     }
                     SCENE_PLAYING => {
+                        if back {
+                            menu_cursor = 0;
+                            scene = SCENE_PAUSE;
+                        }
                         if ok {
                             game.fire();
                         }
@@ -296,6 +307,43 @@ fn main(_args: Option<&CStr>) -> i32 {
                             }
                             save::save(&data);
                             scene = SCENE_GAME_OVER;
+                        }
+                    }
+                    SCENE_PAUSE => {
+                        // игра заморожена: game.step не вызывается
+                        if nav_up && menu_cursor > 0 {
+                            menu_cursor -= 1;
+                            sfx.beep(700.0, 20);
+                        }
+                        if nav_down && menu_cursor < 2 {
+                            menu_cursor += 1;
+                            sfx.beep(700.0, 20);
+                        }
+                        let mut choice = -1i32;
+                        if ok {
+                            choice = menu_cursor as i32;
+                        } else if back {
+                            choice = 0; // back = продолжить
+                        }
+                        if choice == 0 {
+                            scene = SCENE_PLAYING;
+                        } else if choice == 1 {
+                            // выход в меню: монеты забега засчитываются
+                            data.coins += game.run_coins;
+                            if game.score > data.high {
+                                data.high = game.score;
+                            }
+                            save::save(&data);
+                            scene = SCENE_MENU;
+                            menu_cursor = 0;
+                        } else if choice == 2 {
+                            // выход на рабочий стол: сохранить и завершить
+                            data.coins += game.run_coins;
+                            if game.score > data.high {
+                                data.high = game.score;
+                            }
+                            save::save(&data);
+                            break;
                         }
                     }
                     SCENE_GAME_OVER => {
@@ -436,7 +484,9 @@ fn main(_args: Option<&CStr>) -> i32 {
                 }
                 snap.bullet_count = bcount;
 
-                shared.snap = snap;
+                let inactive = 1 - shared.snap_active.load(Ordering::Relaxed);
+                shared.snap[inactive as usize] = snap;
+                shared.snap_active.store(inactive, Ordering::Relaxed);
 
                 sfx.enabled = data.sound_on;
                 sfx.tick();

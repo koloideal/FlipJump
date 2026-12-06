@@ -5,7 +5,7 @@
 
 use flipperzero_sys as sys;
 
-use crate::{Snapshot, SCENE_GAME_OVER, SCENE_MENU, SCENE_PLAYING, SCENE_SHOP};
+use crate::{Snapshot, SCENE_GAME_OVER, SCENE_MENU, SCENE_PAUSE, SCENE_PLAYING, SCENE_SHOP};
 
 pub const SKIN_COUNT: u8 = 10;
 pub const SKIN_NAMES: [&[u8]; 10] = [
@@ -162,8 +162,8 @@ pub unsafe fn player(canvas: *mut sys::Canvas, px: i32, py: i32, skin: u8) {
                 sys::canvas_set_color(canvas, sys::ColorBlack);
                 sys::canvas_draw_disc(canvas, px + 3, py + 3, 1);
                 sys::canvas_draw_disc(canvas, px + 7, py + 3, 1);
-                sys::canvas_draw_line(canvas, px + 9, py + 2, px + 12, py);
-                sys::canvas_draw_line(canvas, px + 9, py + 3, px + 12, py + 4);
+                sys::canvas_draw_line(canvas, px + 9, py + 2, px + 11, py);
+                sys::canvas_draw_line(canvas, px + 9, py + 3, px + 11, py + 4);
             }
             6 => {
                 // alien: большая голова-диск, огромные глаза
@@ -263,6 +263,7 @@ pub unsafe fn draw(canvas: *mut sys::Canvas, snap: &Snapshot) {
             SCENE_PLAYING => draw_game(canvas, snap),
             SCENE_GAME_OVER => draw_game_over(canvas, snap),
             SCENE_SHOP => draw_shop(canvas, snap),
+            SCENE_PAUSE => draw_pause(canvas, snap),
             _ => draw_settings(canvas, snap),
         }
     }
@@ -303,7 +304,7 @@ unsafe fn draw_game(canvas: *mut sys::Canvas, snap: &Snapshot) {
     unsafe {
         for i in 0..snap.platform_count {
             let (x, y, kind, has_spring, has_coin) = snap.platforms[i];
-            if y < -8.0 || y > 136.0 {
+            if y < -8.0 || y > 136.0 || x < -32.0 || x > 96.0 {
                 continue;
             }
             let (xi, yi) = (x as i32, y as i32);
@@ -344,7 +345,7 @@ unsafe fn draw_game(canvas: *mut sys::Canvas, snap: &Snapshot) {
         for i in 0..snap.bullet_count {
             let (x, y) = snap.bullets[i];
             if y > -4.0 && y < 132.0 {
-                sys::canvas_draw_box(canvas, x as i32, y as i32 - 3, 2, 4);
+                sys::canvas_draw_box(canvas, x as i32 - 1, y as i32 - 4, 3, 5);
             }
         }
 
@@ -394,6 +395,33 @@ unsafe fn draw_game_over(canvas: *mut sys::Canvas, snap: &Snapshot) {
     }
 }
 
+
+// ---------- пауза ----------
+// бюджет: баннер y30..42, пункты y60/76/92, хинт y120
+const PAUSE_ITEMS: [&[u8]; 3] = [b"continue\0", b"main menu\0", b"exit\0"];
+
+unsafe fn draw_pause(canvas: *mut sys::Canvas, snap: &Snapshot) {
+    unsafe {
+        banner(canvas, c"paused".as_ptr(), 30);
+
+        sys::canvas_set_font(canvas, sys::FontSecondary);
+        // счет текущего забега
+        let mut buf = [0u8; 12];
+        crate::fmt_u32(snap.score, &mut buf);
+        centered(canvas, buf.as_ptr() as *const core::ffi::c_char, 50);
+
+        for (i, item) in PAUSE_ITEMS.iter().enumerate() {
+            let y = 66 + (i as i32) * 14;
+            let ptr = item.as_ptr() as *const core::ffi::c_char;
+            let x = (W - cw(canvas, ptr)) / 2;
+            if snap.menu_cursor as usize == i {
+                sys::canvas_draw_str(canvas, x - 9, y, c">".as_ptr());
+            }
+            sys::canvas_draw_str(canvas, x, y, ptr);
+        }
+    }
+}
+
 // ---------- магазин ----------
 // бюджет: баннер y4..16, баланс y28, строки top 36/54/72/90/108 высотой 16
 unsafe fn draw_shop(canvas: *mut sys::Canvas, snap: &Snapshot) {
@@ -434,7 +462,7 @@ unsafe fn draw_shop(canvas: *mut sys::Canvas, snap: &Snapshot) {
             if in_use {
                 right_aligned(canvas, c"use".as_ptr(), base, 60);
             } else if owned {
-                right_aligned(canvas, c"have".as_ptr(), base, 60);
+                right_aligned(canvas, c"own".as_ptr(), base, 60);
             } else {
                 crate::fmt_u32(SKIN_PRICES[i as usize], &mut buf);
                 right_aligned(canvas, buf.as_ptr() as *const core::ffi::c_char, base, 60);
