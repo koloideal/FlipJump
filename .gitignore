@@ -3,5 +3,5 @@ rust/target/
 # ufbt / C build artifacts
 c/dist/
 c/.ufbt*
-# бэкап NFC-метки — приватные данные, не для публичного репо
-docs/flipper-backup/
+c/.vscode/
+c/hosttest/test_core

@@ -1,17 +1,14 @@
-# For details & more options, see documentation/AppManifests.md in firmware repo
-
 App(
-    appid="flipjump",  # Must be unique
-    name="Flip Jump",  # Displayed in menus
+    appid="flipjump_c",
+    name="FlipJumpC",
     apptype=FlipperAppType.EXTERNAL,
     entry_point="flipjump_app",
-    stack_size=2 * 1024,
+    stack_size=4 * 1024,
     fap_category="Games",
-    # Optional values
-    fap_version="0.1",
-    fap_icon="flipjump.png",  # 10x10 1-bit PNG
-    fap_description="Adaptation of the legendary game for Flipper Zero",
+    fap_version="1.0",
+    fap_icon="flipjump.png",
+    fap_description="Doodle Jump adaptation for Flipper Zero",
     fap_author="kolo",
-    fap_weburl="https://github.com/koloideal/flipjump",
-    fap_icon_assets="images",  # Image assets to compile for this application
+    fap_weburl="https://github.com/koloideal/FlipJump",
+    sources=["core/*.c", "fap/*.c"],
 )

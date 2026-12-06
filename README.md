@@ -1,30 +1,43 @@
 # FlipJump
 
 Doodle Jump для Flipper Zero в вертикальной ориентации (корпус повернут по часовой).
+Две идентичные реализации — на Rust и на C, поведение 1 в 1.
 
 Монорепа:
 
-- `rust/` — актуальная версия на Rust:
-  - `core/` — игровая логика без привязки к платформе, host-тесты (`cargo test -p flipjump-core`)
-  - `fap/` — платформенный слой для Flipper (no_std, crate `flipperzero` 0.16, API 87.1)
-- `c/` — оригинальная C-версия (reference, собирается через ufbt)
-- `docs/` — ресерч и заметки
+- `rust/` — версия на Rust:
+  - `core/` — игровая логика без привязки к платформе, host-тесты (`cargo test -p flipjump-core --target x86_64-unknown-linux-gnu`)
+  - `fap/` — платформенный слой для Flipper (no_std, crate `flipperzero`, API прошивки)
+- `c/` — версия на C, зеркальная архитектура:
+  - `core/` — то же игровое ядро на чистом C
+  - `fap/` — платформенный слой (gui/canvas, input pubsub, storage, speaker)
+  - `hosttest/` — host-тесты ядра: `gcc -O2 -o test_core test_core.c ../core/game.c -lm && ./test_core`
 - `assets/` — общие ассеты
 
-## Сборка Rust-версии
+## Сборка
+
+Rust:
 
 ```sh
 cd rust
 rustup target add thumbv7em-none-eabihf
-cargo test -p flipjump-core                                    # тесты ядра на хосте
+cargo test -p flipjump-core --target x86_64-unknown-linux-gnu
 cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 ```
 
-Готовый `.fap`: `rust/target/thumbv7em-none-eabihf/release/flipjump`.
-Заливка на устройство: `ufbt` scripts/runfap.py или вручную в `/ext/apps/Games/FlipJump.fap`.
+C:
+
+```sh
+cd c
+ufbt   # dist/flipjump_c.fap
+```
+
+Заливка: `scripts/runfap.py` из ufbt или вручную в `/ext/apps/Games/`.
+Сохранения у обеих версий общие (`/ext/apps_data/FlipJump/save.txt`).
 
 ## Геймплей
 
 Прыгай по платформам вверх. Статические, движущиеся и ломающиеся платформы,
-пружины на части платформ, рекорд сохраняется на SD (`/ext/apps_data/flipjump/highscore`).
-Стрелки — движение, OK — старт/рестарт, Back — выход.
+пружины, монетки, враги (в т.ч. бронированные), стрельба. Магазин из 10 скинов,
+рекорд и настройки сохраняются на SD. Стрелки — движение и навигация,
+OK — старт/выстрел/выбор, Back — пауза/назад.

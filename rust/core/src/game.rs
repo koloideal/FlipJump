@@ -40,7 +40,7 @@ pub const DEATH_MARGIN: f32 = 8.0;
 
 pub const EV_BOUNCE: u8 = 1 << 0;
 pub const EV_SPRING: u8 = 1 << 1;
-pub const EV_COIN: u8 = 2 << 2;
+pub const EV_COIN: u8 = 1 << 2;
 pub const EV_STOMP: u8 = 1 << 3;
 pub const EV_DEATH: u8 = 1 << 4;
 pub const EV_SHOT: u8 = 1 << 5;
