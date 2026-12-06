@@ -146,6 +146,29 @@ pub unsafe fn coin(canvas: *mut sys::Canvas, x: i32, y: i32) {
     }
 }
 
+/// Центрированная группа "рекорд | монетка + число".
+unsafe fn stats_centered(canvas: *mut sys::Canvas, high: u32, coins: u32, y: i32) {
+    unsafe {
+        let mut hb = [0u8; 12];
+        let mut cb = [0u8; 12];
+        crate::fmt_u32(high, &mut hb);
+        crate::fmt_u32(coins, &mut cb);
+        let hp = hb.as_ptr() as *const core::ffi::c_char;
+        let cp = cb.as_ptr() as *const core::ffi::c_char;
+        let hw = cw(canvas, hp);
+        let cw2 = cw(canvas, cp);
+        // группа: рекорд + зазор(4) + разделитель(1) + зазор(4) + монетка(6) + зазор(2) + число
+        let total = hw + 4 + 1 + 4 + 6 + 2 + cw2;
+        let mut x = (W - total) / 2;
+        sys::canvas_draw_str(canvas, x, y, hp);
+        x += hw + 4;
+        cline(canvas, x, y - 6, x, y);
+        x += 5;
+        coin(canvas, x + 3, y - 2);
+        sys::canvas_draw_str(canvas, x + 8, y, cp);
+    }
+}
+
 /// Центрированная группа "монетка + число".
 unsafe fn coin_count_centered(canvas: *mut sys::Canvas, value: u32, y: i32) {
     unsafe {
@@ -328,33 +351,31 @@ unsafe fn draw_menu(canvas: *mut sys::Canvas, snap: &Snapshot) {
         logo(canvas);
 
         sys::canvas_set_font(canvas, sys::FontSecondary);
-        coin_count_centered(canvas, snap.coins_total, 32);
+        stats_centered(canvas, snap.high_score, snap.coins_total, 32);
 
         // ---- правая часть: честная камерная модель игры.
-        // Мир скроллится вниз ТОЛЬКО пока джампер летит вверх,
-        // при падении мир заморожен — это и дает ощущение подъема.
-        // Цикл 64 кадра (~1 сек): 32 вверх / 32 вниз, шаг плиток 32px.
-        // Ничего ниже y=104 (ниже строки settings анимации нет). ----
+        // Мир скроллится вниз ТОЛЬКО на подъеме, на падении заморожен.
+        // Цикл 64 кадра: 32 вверх / 32 вниз. Шаг плиток 24px — в окне
+        // всегда ровно две. Плитки тонкие (2px). Окно y44..92 — от строки
+        // монеток до строки skins, ничего ниже и выше. ----
         let anim = snap.anim as i32;
         let cycle = anim / 64;
         let ph = anim % 64;
-        // скролл: +1px/кадр на подъеме, заморожен на падении
-        let scroll = cycle * 32 + ph.min(32);
-        // плитки 20x4 как в игре, базовые позиции 34/66/98
+        // скролл: на подъеме 24px за 32 кадра, на падении заморожен
+        let scroll = cycle * 24 + (ph.min(32) * 3) / 4;
         for k in 0..3i32 {
-            let py = 34 + ((k * 32 + scroll) % 96);
-            if py < 34 || py > 104 {
+            let py = 40 + ((k * 24 + scroll) % 72);
+            if py < 44 || py > 92 {
                 continue;
             }
-            cbox(canvas, 43, py, 20, 4);
+            cbox(canvas, 43, py, 20, 2);
         }
-        // джампер: держится высоко, амплитуда всего 12px —
-        // мир делает работу за него. Касание плитки в конце цикла (y=98).
+        // джампер: касание плитки в конце цикла (ноги на y=88)
         let feet = if ph < 32 {
-            98 - (12 * ph) / 32 // подъем 98 -> 86
+            88 - (10 * ph) / 32 // подъем 88 -> 78
         } else {
             let q = ph - 32;
-            86 + (12 * q * q) / 1024 // падение с ускорением 86 -> 98
+            78 + (10 * q * q) / 1024 // падение 78 -> 88
         };
         player(canvas, 48, feet - 10, snap.skin_selected);
 
