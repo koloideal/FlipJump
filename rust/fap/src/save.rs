@@ -1,5 +1,3 @@
-//! Сохранение: рекорд, монетки, настройки, скины.
-//! Формат — строки "key value" в /ext/apps_data/FlipJump/save.txt
 
 use core::ffi::CStr;
 use flipperzero_sys as sys;
@@ -12,7 +10,7 @@ pub struct SaveData {
     pub sound_on: bool,
     pub vibro_on: bool,
     pub skin: u8,
-    /// битовая маска купленных скинов (бит 0 всегда установлен)
+
     pub owned: u32,
 }
 
@@ -50,8 +48,7 @@ pub fn load() -> SaveData {
             }
         }
     }
-    // миграция после битового бага владения: если выбранный скин
-    // на самом деле не куплен — сброс на бесплатный
+
     if d.owned & (1 << d.skin) == 0 {
         d.skin = 0;
     }
@@ -68,7 +65,6 @@ pub fn save(d: &SaveData) {
         sys::furi_record_close(c"storage".as_ptr());
     }
     if let Ok(mut f) = File::create(flipperzero::path::Path::new(SAVE_PATH)) {
-        // ручная сборка строк без аллокаций
         let mut out = [0u8; 96];
         let mut pos = 0usize;
         let push = |out: &mut [u8; 96], pos: &mut usize, s: &[u8]| {

@@ -1,5 +1,3 @@
-//! Детерминированный PRNG (xorshift32) — одинаковые сиды дают
-//! одинаковые миры на хосте и на железе, тесты воспроизводимы.
 
 #[derive(Clone, Copy)]
 pub struct Xorshift32 {
@@ -8,7 +6,6 @@ pub struct Xorshift32 {
 
 impl Xorshift32 {
     pub fn new(seed: u32) -> Self {
-        // нулевой сид недопустим для xorshift — перемешиваем
         Self { state: if seed == 0 { 0x9E37_79B9 } else { seed } }
     }
 
@@ -21,17 +18,14 @@ impl Xorshift32 {
         x
     }
 
-    /// f32 в [0, 1)
     pub fn next_f32(&mut self) -> f32 {
         (self.next_u32() >> 8) as f32 / (1u32 << 24) as f32
     }
 
-    /// f32 в [min, max)
     pub fn range_f32(&mut self, min: f32, max: f32) -> f32 {
         min + self.next_f32() * (max - min)
     }
 
-    /// u32 в [0, n)
     pub fn below(&mut self, n: u32) -> u32 {
         self.next_u32() % n
     }

@@ -1,11 +1,10 @@
-//! Звук (спикер) и вибро. Неблокирующие: тон запускается, остановка по расписанию.
 
 use flipperzero_sys as sys;
 
 pub struct Sfx {
     pub enabled: bool,
     speaker_mine: bool,
-    /// тик (мс), до которого играть текущий тон
+
     tone_until: u32,
     vibro_until: u32,
 }
@@ -20,7 +19,6 @@ impl Sfx {
         unsafe { sys::furi_get_tick() }
     }
 
-    /// Короткий тон: частота, длительность мс.
     pub fn beep(&mut self, freq: f32, ms: u32) {
         if !self.speaker_mine || !self.enabled {
             return;
@@ -38,7 +36,6 @@ impl Sfx {
         }
     }
 
-    /// Вызывать каждый кадр: останавливает истекшие тон/вибро.
     pub fn tick(&mut self) {
         let t = Self::now();
         if self.tone_until != 0 && t >= self.tone_until {

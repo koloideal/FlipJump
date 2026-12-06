@@ -1,10 +1,3 @@
-//! flipjump — Doodle Jump для Flipper Zero, вертикальная ориентация.
-//!
-//! Архитектура:
-//! - ввод: прямая подписка pubsub на input_events, атомики, ремап вертикали;
-//! - рендер: главный поток пишет POD-снапшот, draw-callback его копирует;
-//! - сон: строго `sys::furi_delay_ms` (см. AGENTS.md — busy-wait убивает устройство);
-//! - звук/вибро неблокирующие, останавливаются по расписанию.
 
 #![no_main]
 #![no_std]
@@ -40,7 +33,6 @@ pub const SCENE_PAUSE: u8 = 5;
 
 const MENU_ITEMS: u8 = 3;
 
-/// u32 -> decimal в фиксированный буфер с NUL в конце. Без аллокаций.
 pub fn fmt_u32(mut v: u32, buf: &mut [u8; 12]) {
     let mut tmp = [0u8; 10];
     let mut n = 0usize;
@@ -59,11 +51,10 @@ pub fn fmt_u32(mut v: u32, buf: &mut [u8; 12]) {
     buf[n] = 0;
 }
 
-/// Копируемый POD-снапшот всего, что нужно для отрисовки кадра.
 #[derive(Clone, Copy)]
 pub struct Snapshot {
     pub scene: u8,
-    // геймплей
+
     pub player_x: f32,
     pub player_y: f32,
     pub score: u32,
@@ -77,14 +68,14 @@ pub struct Snapshot {
     pub bullets: [(f32, f32); MAX_BULLETS],
     pub bullet_count: usize,
     pub shop_scroll: i32,
-    // меню/магазин/настройки
+
     pub menu_cursor: u8,
     pub skin_owned: u32,
     pub skin_selected: u8,
     pub sound_on: bool,
     pub vibro_on: bool,
     pub new_record: bool,
-    /// счетчик кадров для анимаций
+
     pub anim: u32,
 }
 
@@ -115,19 +106,14 @@ impl Snapshot {
 }
 
 struct Shared {
-    /// бит0 = left held, бит1 = right held
     keys: AtomicU8,
-    /// бит0 = ok, бит1 = back, бит2 = nav up, бит3 = nav down
+
     events: AtomicU8,
-    /// double buffer: главный поток пишет неактивную копию и атомарно
-    /// переключает индекс — tearing исключен (иначе полу-старые float
-    /// дают мусорные координаты и артефакты вроде вертикальных полос)
+
     snap: [Snapshot; 2],
     snap_active: AtomicU8,
 }
 
-/// Ввод напрямую из input-сервиса. Ремап вертикали (корпус по часовой):
-/// физический Up = вправо, Down = влево, Left = nav-up, Right = nav-down.
 pub unsafe extern "C" fn pubsub_input_callback(value: *const c_void, context: *mut c_void) {
     unsafe {
         if value.is_null() || context.is_null() {
@@ -272,7 +258,6 @@ fn main(_args: Option<&CStr>) -> i32 {
                         let input = Input { left: keys & 1 != 0, right: keys & 2 != 0 };
                         game.step(input, dt);
 
-                        // звуки событий
                         let ev = game.events;
                         if ev & flipjump_core::EV_BOUNCE != 0 {
                             sfx.beep(500.0, 25);
@@ -299,7 +284,7 @@ fn main(_args: Option<&CStr>) -> i32 {
                             if data.sound_on {
                                 sfx.beep(180.0, 150);
                             }
-                            // зачисляем монеты забега
+
                             data.coins += game.run_coins;
                             if game.score > data.high {
                                 data.high = game.score;
@@ -310,7 +295,6 @@ fn main(_args: Option<&CStr>) -> i32 {
                         }
                     }
                     SCENE_PAUSE => {
-                        // игра заморожена: game.step не вызывается
                         if nav_up && menu_cursor > 0 {
                             menu_cursor -= 1;
                             sfx.beep(700.0, 20);
@@ -323,12 +307,11 @@ fn main(_args: Option<&CStr>) -> i32 {
                         if ok {
                             choice = menu_cursor as i32;
                         } else if back {
-                            choice = 0; // back = продолжить
+                            choice = 0;
                         }
                         if choice == 0 {
                             scene = SCENE_PLAYING;
                         } else if choice == 1 {
-                            // выход в меню: монеты забега засчитываются
                             data.coins += game.run_coins;
                             if game.score > data.high {
                                 data.high = game.score;
@@ -337,7 +320,6 @@ fn main(_args: Option<&CStr>) -> i32 {
                             scene = SCENE_MENU;
                             menu_cursor = 0;
                         } else if choice == 2 {
-                            // выход на рабочий стол: сохранить и завершить
                             data.coins += game.run_coins;
                             if game.score > data.high {
                                 data.high = game.score;
@@ -367,7 +349,7 @@ fn main(_args: Option<&CStr>) -> i32 {
                             menu_cursor += 1;
                             sfx.beep(700.0, 20);
                         }
-                        // скролл следует за курсором
+
                         if (menu_cursor as i32) < shop_scroll {
                             shop_scroll = menu_cursor as i32;
                         }
@@ -378,7 +360,6 @@ fn main(_args: Option<&CStr>) -> i32 {
                             let i = menu_cursor;
                             let owned = data.owned & (1 << i) != 0;
                             if data.skin == i {
-                                // уже используется
                             } else if owned {
                                 data.skin = i;
                                 sfx.beep(1000.0, 40);
@@ -390,7 +371,7 @@ fn main(_args: Option<&CStr>) -> i32 {
                                 sfx.beep(1400.0, 60);
                                 save::save(&data);
                             } else {
-                                sfx.beep(150.0, 80); // не хватает монет
+                                sfx.beep(150.0, 80);
                             }
                         }
                         if back {
@@ -399,7 +380,6 @@ fn main(_args: Option<&CStr>) -> i32 {
                         }
                     }
                     _ => {
-                        // настройки
                         if nav_up && menu_cursor > 0 {
                             menu_cursor -= 1;
                             sfx.beep(700.0, 20);
@@ -432,7 +412,6 @@ fn main(_args: Option<&CStr>) -> i32 {
                     }
                 }
 
-                // снапшот для рендера
                 let mut snap = Snapshot {
                     scene,
                     player_x: game.player.x,
@@ -495,7 +474,7 @@ fn main(_args: Option<&CStr>) -> i32 {
                 if beat % interval == 0 {
                     sys::view_port_update(view_port);
                 }
-                // ВАЖНО: furi_delay_ms — реальный сон. Никаких furi_delay_us в циклах!
+
                 sys::furi_delay_ms(16);
             }
 
@@ -508,7 +487,7 @@ fn main(_args: Option<&CStr>) -> i32 {
         }
         sys::view_port_free(view_port);
         sfx.release();
-        // Shared намеренно не освобождаем (см. AGENTS.md).
+
     }
 
     0
