@@ -1,4 +1,4 @@
-# flipjump — статус разработки (обновлять по ходу)
+# FlipJump — статус разработки (обновлять по ходу)
 
 ## Что работает
 - Rust монорепа: `rust/core` (15/15 host-тестов) + `rust/fap` (flipperzero 0.16, API 87.1, Momentum mntm-012)
@@ -21,5 +21,5 @@
 
 ## Workflow итераций
 cd rust && cargo test -p flipjump-core && cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
-fuser -k /dev/ttyACM0; sleep 1; timeout 25 /tmp/flipjump-ufbt-venv/bin/python3 -u /home/kolo/.ufbt/current/scripts/runfap.py -p /dev/ttyACM0 -s target/thumbv7em-none-eabihf/release/flipjump -t /ext/apps/Games/flipjump.fap
+fuser -k /dev/ttyACM0; sleep 1; timeout 25 /tmp/flipjump-ufbt-venv/bin/python3 -u /home/kolo/.ufbt/current/scripts/runfap.py -p /dev/ttyACM0 -s target/thumbv7em-none-eabihf/release/flipjump -t /ext/apps/Games/FlipJump.fap
 Права на порт слетают при переподключении: sudo chmod a+rw /dev/ttyACM0

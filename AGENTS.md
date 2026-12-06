@@ -16,7 +16,7 @@ cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 fuser -k /dev/ttyACM0 2>/dev/null; sleep 1
 timeout 25 /tmp/flipjump-ufbt-venv/bin/python3 -u /home/kolo/.ufbt/current/scripts/runfap.py \
   -p /dev/ttyACM0 -s rust/target/thumbv7em-none-eabihf/release/flipjump \
-  -t /ext/apps/Games/flipjump.fap
+  -t /ext/apps/Games/FlipJump.fap
 ```
 
 Прошивка устройства: Momentum mntm-012, API 87.1 → крейты `flipperzero` строго 0.16.x

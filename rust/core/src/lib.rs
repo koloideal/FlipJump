@@ -9,7 +9,8 @@
 mod rng;
 pub mod game;
 
-pub use game::{Game, Input, Platform, PlatformKind, Player};
+pub use game::{Enemy, Game, Input, Platform, PlatformKind, Player,
+               EV_BOUNCE, EV_COIN, EV_DEATH, EV_SPRING, EV_STOMP};
 pub use rng::Xorshift32;
 
 /// Логическая ширина экрана в портретной ориентации.

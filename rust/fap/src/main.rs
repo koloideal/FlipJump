@@ -1,13 +1,10 @@
 //! flipjump — Doodle Jump для Flipper Zero, вертикальная ориентация.
 //!
-//! Архитектура (исправляет гонку данных и фризы):
-//! - ввод: input-callback (GUI-поток) защелкивает состояние клавиш в Shared
-//!   под мьютексом с ОГРАНИЧЕННЫМ таймаутом — GUI-поток никогда не блокируется
-//!   надолго, устройство не может зависнуть из-за приложения;
-//! - рендер: главный поток пишет POD-снапшот под мьютексом, draw-callback
-//!   копирует try-lock'ом — при занятости просто пропускает кадр;
-//! - ноль аллокаций в колбэках, весь текст форматируется в главном потоке;
-//! - игровое состояние никогда не покидает главный поток.
+//! Архитектура:
+//! - ввод: прямая подписка pubsub на input_events, атомики, ремап вертикали;
+//! - рендер: главный поток пишет POD-снапшот, draw-callback его копирует;
+//! - сон: строго `sys::furi_delay_ms` (см. AGENTS.md — busy-wait убивает устройство);
+//! - звук/вибро неблокирующие, останавливаются по расписанию.
 
 #![no_main]
 #![no_std]
@@ -16,26 +13,34 @@ extern crate alloc;
 extern crate flipperzero_alloc;
 extern crate flipperzero_rt;
 
+mod draw;
+mod save;
+mod sfx;
+
 use alloc::boxed::Box;
 use core::ffi::{c_void, CStr};
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use flipperzero_rt::{entry, manifest};
 use flipperzero_sys as sys;
-use flipperzero_sys::furi::UnsafeRecord;
 
+use flipjump_core::game::MAX_ENEMIES;
 use flipjump_core::game::MAX_PLATFORMS;
 use flipjump_core::{Game, Input, PlatformKind};
 
-manifest!(name = "flipjump", stack_size = 4096);
+manifest!(name = "FlipJump", stack_size = 4096);
 entry!(main);
 
-const SCENE_MENU: u8 = 0;
-const SCENE_PLAYING: u8 = 1;
-const SCENE_GAME_OVER: u8 = 2;
+pub const SCENE_MENU: u8 = 0;
+pub const SCENE_PLAYING: u8 = 1;
+pub const SCENE_GAME_OVER: u8 = 2;
+pub const SCENE_SHOP: u8 = 3;
+pub const SCENE_SETTINGS: u8 = 4;
+
+const MENU_ITEMS: u8 = 3;
 
 /// u32 -> decimal в фиксированный буфер с NUL в конце. Без аллокаций.
-fn fmt_u32(mut v: u32, buf: &mut [u8; 12]) {
+pub fn fmt_u32(mut v: u32, buf: &mut [u8; 12]) {
     let mut tmp = [0u8; 10];
     let mut n = 0usize;
     if v == 0 {
@@ -53,44 +58,30 @@ fn fmt_u32(mut v: u32, buf: &mut [u8; 12]) {
     buf[n] = 0;
 }
 
-/// Пишет десятичное число в buf со смещения off, NUL в конце. Возвращает длину.
-fn write_dec(buf: &mut [u8], off: usize, mut v: u32) -> usize {
-    let mut tmp = [0u8; 10];
-    let mut n = 0usize;
-    if v == 0 {
-        tmp[0] = b'0';
-        n = 1;
-    }
-    while v > 0 {
-        tmp[n] = b'0' + (v % 10) as u8;
-        v /= 10;
-        n += 1;
-    }
-    let mut i = 0;
-    while i < n {
-        buf[off + i] = tmp[n - 1 - i];
-        i += 1;
-    }
-    buf[off + i] = 0;
-    n
-}
-
 /// Копируемый POD-снапшот всего, что нужно для отрисовки кадра.
 #[derive(Clone, Copy)]
-struct Snapshot {
-    scene: u8,
-    player_x: f32,
-    player_y: f32,
-    score: u32,
-    high_score: u32,
-    score_text: [u8; 12],
-    high_text: [u8; 12],
-    platforms: [(f32, f32, u8, bool); MAX_PLATFORMS],
-    platform_count: usize,
-    /// пульс живости: главный поток инкрементит, draw мигает точкой
-    heartbeat: u8,
-    /// сколько событий ввода дошло до колбэка (для диагностики)
-    input_count: u32,
+pub struct Snapshot {
+    pub scene: u8,
+    // геймплей
+    pub player_x: f32,
+    pub player_y: f32,
+    pub score: u32,
+    pub high_score: u32,
+    pub run_coins: u32,
+    pub coins_total: u32,
+    pub platforms: [(f32, f32, u8, bool, bool); MAX_PLATFORMS],
+    pub platform_count: usize,
+    pub enemies: [(f32, f32); MAX_ENEMIES],
+    pub enemy_count: usize,
+    // меню/магазин/настройки
+    pub menu_cursor: u8,
+    pub skin_owned: u8,
+    pub skin_selected: u8,
+    pub sound_on: bool,
+    pub vibro_on: bool,
+    pub new_record: bool,
+    /// счетчик кадров для анимаций
+    pub anim: u8,
 }
 
 impl Snapshot {
@@ -100,28 +91,32 @@ impl Snapshot {
         player_y: 0.0,
         score: 0,
         high_score: 0,
-        score_text: [0; 12],
-        high_text: [0; 12],
-        platforms: [(0.0, 0.0, 0, false); MAX_PLATFORMS],
+        run_coins: 0,
+        coins_total: 0,
+        platforms: [(0.0, 0.0, 0, false, false); MAX_PLATFORMS],
         platform_count: 0,
-        heartbeat: 0,
-        input_count: 0,
+        enemies: [(0.0, 0.0); MAX_ENEMIES],
+        enemy_count: 0,
+        menu_cursor: 0,
+        skin_owned: 1,
+        skin_selected: 0,
+        sound_on: true,
+        vibro_on: true,
+        new_record: false,
+        anim: 0,
     };
 }
 
 struct Shared {
     /// бит0 = left held, бит1 = right held
     keys: AtomicU8,
-    /// бит0 = ok pressed, бит1 = back pressed
+    /// бит0 = ok, бит1 = back, бит2 = nav up, бит3 = nav down
     events: AtomicU8,
-    input_count: AtomicU32,
     snap: Snapshot,
 }
 
-/// Прямая подписка на input_events (минуя диспетчеризацию GUI).
-/// Колбэк работает в потоке input-сервиса: только атомики, ноль блокировок.
-/// Ремап под вертикальную ориентацию (таблица firmware Vertical):
-/// физический Up -> вправо, Down -> влево.
+/// Ввод напрямую из input-сервиса. Ремап вертикали (корпус по часовой):
+/// физический Up = вправо, Down = влево, Left = nav-up, Right = nav-down.
 pub unsafe extern "C" fn pubsub_input_callback(value: *const c_void, context: *mut c_void) {
     unsafe {
         if value.is_null() || context.is_null() {
@@ -129,35 +124,33 @@ pub unsafe extern "C" fn pubsub_input_callback(value: *const c_void, context: *m
         }
         let sh = &*(context as *const Shared);
         let ev = &*(value as *const sys::InputEvent);
-        sh.input_count.fetch_add(1, Ordering::Relaxed);
 
-        // логические направления после поворота корпуса по часовой
-        let (is_left, is_right) = if ev.key == sys::InputKeyDown {
-            (true, false)
-        } else if ev.key == sys::InputKeyUp {
-            (false, true)
-        } else {
-            (false, false)
-        };
-
+        let mut ev_bits = 0u8;
         if ev.type_ == sys::InputTypePress || ev.type_ == sys::InputTypeRepeat {
-            if is_left {
+            if ev.key == sys::InputKeyDown {
                 sh.keys.fetch_or(1, Ordering::Relaxed);
-            } else if is_right {
+            } else if ev.key == sys::InputKeyUp {
                 sh.keys.fetch_or(2, Ordering::Relaxed);
+            } else if ev.key == sys::InputKeyLeft {
+                ev_bits |= 4;
+            } else if ev.key == sys::InputKeyRight {
+                ev_bits |= 8;
             }
         } else if ev.type_ == sys::InputTypeRelease {
-            if is_left {
+            if ev.key == sys::InputKeyDown {
                 sh.keys.fetch_and(!1, Ordering::Relaxed);
-            } else if is_right {
+            } else if ev.key == sys::InputKeyUp {
                 sh.keys.fetch_and(!2, Ordering::Relaxed);
             }
         } else if ev.type_ == sys::InputTypeShort {
             if ev.key == sys::InputKeyBack {
-                sh.events.fetch_or(2, Ordering::Relaxed);
+                ev_bits |= 2;
             } else if ev.key == sys::InputKeyOk {
-                sh.events.fetch_or(1, Ordering::Relaxed);
+                ev_bits |= 1;
             }
+        }
+        if ev_bits != 0 {
+            sh.events.fetch_or(ev_bits, Ordering::Relaxed);
         }
     }
 }
@@ -168,124 +161,12 @@ pub unsafe extern "C" fn draw_callback(canvas: *mut sys::Canvas, context: *mut c
             return;
         }
         let sh = &*(context as *const Shared);
-        // без мьютекса: копия POD-снапшота, tearing — косметика, не краш
         let snap = sh.snap;
-
-        sys::canvas_clear(canvas);
-        sys::canvas_set_font(canvas, sys::FontSecondary);
-        // ПУЛЬС: если точка мигает — главный поток жив
-        if snap.heartbeat & 0x20 != 0 {
-            sys::canvas_draw_dot(canvas, 60, 2);
-        }
-        // ДИАГНОСТИКА: i<n> — сколько событий ввода дошло до приложения
-        let mut dbuf = [b'i', b':', 0, 0, 0, 0, 0, 0];
-        write_dec(&mut dbuf, 2, snap.input_count);
-        sys::canvas_draw_str(canvas, 0, 126, dbuf.as_ptr() as *const core::ffi::c_char);
-
-        match snap.scene {
-            SCENE_MENU => {
-                sys::canvas_set_font(canvas, sys::FontPrimary);
-                sys::canvas_draw_str(canvas, 6, 32, c"flipjump".as_ptr());
-                sys::canvas_set_font(canvas, sys::FontSecondary);
-                sys::canvas_draw_str(canvas, 4, 52, c"press OK".as_ptr());
-                sys::canvas_draw_str(canvas, 4, 66, c"best:".as_ptr());
-                sys::canvas_draw_str(canvas, 34, 66, snap.high_text.as_ptr() as *const core::ffi::c_char);
-                sys::canvas_draw_str(canvas, 4, 118, c"back - exit".as_ptr());
-            }
-            SCENE_PLAYING => {
-                for i in 0..snap.platform_count {
-                    let (x, y, kind, spring) = snap.platforms[i];
-                    if y < -8.0 || y > 136.0 {
-                        continue;
-                    }
-                    let (xi, yi) = (x as i32, y as i32);
-                    match kind {
-                        0 => {
-                            sys::canvas_draw_box(canvas, xi, yi, 20, 4);
-                        }
-                        1 => {
-                            sys::canvas_draw_frame(canvas, xi, yi, 20, 4);
-                            sys::canvas_draw_dot(canvas, xi + 10, yi + 2);
-                        }
-                        2 => {
-                            // ломающаяся — рамка с трещиной
-                            sys::canvas_draw_frame(canvas, xi, yi, 20, 4);
-                            sys::canvas_draw_line(canvas, xi + 6, yi, xi + 10, yi + 3);
-                            sys::canvas_draw_line(canvas, xi + 10, yi + 3, xi + 14, yi);
-                        }
-                        _ => {
-                            // сломанная — падающие обломки
-                            sys::canvas_draw_box(canvas, xi, yi, 8, 3);
-                            sys::canvas_draw_box(canvas, xi + 12, yi + 2, 8, 3);
-                        }
-                    }
-                    if spring {
-                        sys::canvas_draw_box(canvas, xi + 7, yi - 3, 6, 3);
-                    }
-                }
-                let px = snap.player_x as i32 - 5;
-                let py = snap.player_y as i32;
-                sys::canvas_draw_box(canvas, px, py, 10, 10);
-                sys::canvas_set_color(canvas, sys::ColorWhite);
-                sys::canvas_draw_dot(canvas, px + 3, py + 3);
-                sys::canvas_draw_dot(canvas, px + 6, py + 3);
-                sys::canvas_set_color(canvas, sys::ColorBlack);
-                sys::canvas_draw_str(canvas, 2, 8, snap.score_text.as_ptr() as *const core::ffi::c_char);
-            }
-            _ => {
-                sys::canvas_set_font(canvas, sys::FontPrimary);
-                sys::canvas_draw_str(canvas, 2, 40, c"game over".as_ptr());
-                sys::canvas_set_font(canvas, sys::FontSecondary);
-                sys::canvas_draw_str(canvas, 4, 60, c"score:".as_ptr());
-                sys::canvas_draw_str(canvas, 40, 60, snap.score_text.as_ptr() as *const core::ffi::c_char);
-                sys::canvas_draw_str(canvas, 4, 72, c"best:".as_ptr());
-                sys::canvas_draw_str(canvas, 34, 72, snap.high_text.as_ptr() as *const core::ffi::c_char);
-                sys::canvas_draw_str(canvas, 2, 96, c"OK - retry".as_ptr());
-                sys::canvas_draw_str(canvas, 2, 108, c"back - exit".as_ptr());
-            }
-        }
-    }
-}
-
-const SAVE_DIR: &CStr = c"/ext/apps_data/flipjump";
-const SAVE_PATH: &CStr = c"/ext/apps_data/flipjump/highscore";
-
-fn load_high_score() -> u32 {
-    use flipperzero::io::Read;
-    use flipperzero::storage::File;
-    let mut result = 0u32;
-    if let Ok(mut f) = File::open(flipperzero::path::Path::new(SAVE_PATH)) {
-        let mut buf = [0u8; 16];
-        if let Ok(n) = f.read(&mut buf) {
-            if n > 0 {
-                if let Ok(s) = core::str::from_utf8(&buf[..n]) {
-                    result = s.trim().parse().unwrap_or(0);
-                }
-            }
-        }
-    }
-    result
-}
-
-fn save_high_score(score: u32) {
-    use flipperzero::io::Write;
-    use flipperzero::storage::File;
-    unsafe {
-        // mkdir один раз через FFI — safe API этого не покрывает
-        let storage = sys::furi_record_open(c"storage".as_ptr()) as *mut sys::Storage;
-        sys::storage_common_mkdir(storage, SAVE_DIR.as_ptr());
-        sys::furi_record_close(c"storage".as_ptr());
-    }
-    if let Ok(mut f) = File::create(flipperzero::path::Path::new(SAVE_PATH)) {
-        let mut buf = [0u8; 12];
-        fmt_u32(score, &mut buf);
-        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        let _ = f.write(&buf[..len]);
+        draw::draw(canvas, &snap);
     }
 }
 
 fn next_seed() -> u32 {
-    // тики + простой счетчик — без HAL RNG
     static mut COUNTER: u32 = 0;
     unsafe {
         COUNTER = COUNTER.wrapping_add(1);
@@ -298,7 +179,6 @@ fn main(_args: Option<&CStr>) -> i32 {
         let shared = Box::leak(Box::new(Shared {
             keys: AtomicU8::new(0),
             events: AtomicU8::new(0),
-            input_count: AtomicU32::new(0),
             snap: Snapshot::EMPTY,
         }));
         let ctx = shared as *mut Shared as *mut c_void;
@@ -307,69 +187,195 @@ fn main(_args: Option<&CStr>) -> i32 {
         sys::view_port_draw_callback_set(view_port, Some(draw_callback), ctx);
         sys::view_port_set_orientation(view_port, sys::ViewPortOrientationVertical);
 
-        // ввод напрямую из input-сервиса
         let input_pubsub = sys::furi_record_open(c"input_events".as_ptr()) as *mut sys::FuriPubSub;
-        let input_sub =
-            sys::furi_pubsub_subscribe(input_pubsub, Some(pubsub_input_callback), ctx);
+        let input_sub = sys::furi_pubsub_subscribe(input_pubsub, Some(pubsub_input_callback), ctx);
 
-        let mut high_score = load_high_score();
+        let mut sfx = sfx::Sfx::new();
+        let mut data = save::load();
+
+        let mut scene = SCENE_MENU;
+        let mut menu_cursor: u8 = 0;
+        let mut game = Game::new(next_seed());
+        let mut new_record = false;
+        let dt = 1.0f32 / 60.0;
+        let mut beat: u8 = 0;
 
         {
-            let gui = UnsafeRecord::open(c"gui");
-            sys::gui_add_view_port(gui.as_ptr(), view_port, sys::GuiLayerFullscreen);
+            let gui = sys::furi_record_open(c"gui".as_ptr()) as *mut sys::Gui;
+            sys::gui_add_view_port(gui, view_port, sys::GuiLayerFullscreen);
 
-            let mut scene = SCENE_MENU;
-            let mut game = Game::new(next_seed());
-            let dt = 1.0f32 / 60.0;
-
-            let mut keys: u8 = 0;
-            let mut beat: u8 = 0;
             loop {
                 beat = beat.wrapping_add(1);
 
-                keys = shared.keys.load(Ordering::Relaxed);
-                let input = Input { left: keys & 1 != 0, right: keys & 2 != 0 };
+                let keys = shared.keys.load(Ordering::Relaxed);
                 let events = shared.events.swap(0, Ordering::Relaxed);
                 let ok = events & 1 != 0;
                 let back = events & 2 != 0;
-
-                if back {
-                    break;
-                }
+                let nav_up = events & 4 != 0;
+                let nav_down = events & 8 != 0;
 
                 match scene {
                     SCENE_MENU => {
+                        if nav_up && menu_cursor > 0 {
+                            menu_cursor -= 1;
+                            sfx.beep(700.0, 20);
+                        }
+                        if nav_down && menu_cursor < MENU_ITEMS - 1 {
+                            menu_cursor += 1;
+                            sfx.beep(700.0, 20);
+                        }
                         if ok {
-                            keys = 0;
-                            game = Game::new(next_seed());
-                            scene = SCENE_PLAYING;
+                            sfx.beep(1000.0, 40);
+                            match menu_cursor {
+                                0 => {
+                                    game = Game::new(next_seed());
+                                    new_record = false;
+                                    scene = SCENE_PLAYING;
+                                }
+                                1 => {
+                                    menu_cursor = 0;
+                                    scene = SCENE_SHOP;
+                                }
+                                _ => {
+                                    menu_cursor = 0;
+                                    scene = SCENE_SETTINGS;
+                                }
+                            }
+                        }
+                        if back {
+                            break;
                         }
                     }
                     SCENE_PLAYING => {
+                        let input = Input { left: keys & 1 != 0, right: keys & 2 != 0 };
                         game.step(input, dt);
-                        if game.is_dead() {
-                            if game.score > high_score {
-                                high_score = game.score;
+
+                        // звуки событий
+                        let ev = game.events;
+                        if ev & flipjump_core::EV_BOUNCE != 0 {
+                            sfx.beep(500.0, 25);
+                        }
+                        if ev & flipjump_core::EV_SPRING != 0 {
+                            sfx.beep(800.0, 60);
+                        }
+                        if ev & flipjump_core::EV_COIN != 0 {
+                            sfx.beep(1300.0, 40);
+                        }
+                        if ev & flipjump_core::EV_STOMP != 0 {
+                            sfx.beep(250.0, 50);
+                        }
+                        if ev & flipjump_core::EV_DEATH != 0 {
+                            if data.vibro_on {
+                                sfx.vibro(200);
                             }
+                            if data.sound_on {
+                                sfx.beep(180.0, 150);
+                            }
+                            // зачисляем монеты забега
+                            data.coins += game.run_coins;
+                            if game.score > data.high {
+                                data.high = game.score;
+                                new_record = true;
+                            }
+                            save::save(&data);
                             scene = SCENE_GAME_OVER;
                         }
                     }
-                    _ => {
+                    SCENE_GAME_OVER => {
                         if ok {
-                            keys = 0;
+                            sfx.beep(1000.0, 40);
                             game = Game::new(next_seed());
+                            new_record = false;
                             scene = SCENE_PLAYING;
+                        }
+                        if back {
+                            scene = SCENE_MENU;
+                            menu_cursor = 0;
+                        }
+                    }
+                    SCENE_SHOP => {
+                        if nav_up && menu_cursor > 0 {
+                            menu_cursor -= 1;
+                            sfx.beep(700.0, 20);
+                        }
+                        if nav_down && menu_cursor < 4 {
+                            menu_cursor += 1;
+                            sfx.beep(700.0, 20);
+                        }
+                        if ok {
+                            let i = menu_cursor;
+                            let owned = data.owned & (1 << i) != 0;
+                            if data.skin == i {
+                                // уже используется
+                            } else if owned {
+                                data.skin = i;
+                                sfx.beep(1000.0, 40);
+                                save::save(&data);
+                            } else if data.coins >= draw::SKIN_PRICES[i as usize] {
+                                data.coins -= draw::SKIN_PRICES[i as usize];
+                                data.owned |= 1 << i;
+                                data.skin = i;
+                                sfx.beep(1400.0, 60);
+                                save::save(&data);
+                            } else {
+                                sfx.beep(150.0, 80); // не хватает монет
+                            }
+                        }
+                        if back {
+                            scene = SCENE_MENU;
+                            menu_cursor = 1;
+                        }
+                    }
+                    _ => {
+                        // настройки
+                        if nav_up && menu_cursor > 0 {
+                            menu_cursor -= 1;
+                            sfx.beep(700.0, 20);
+                        }
+                        if nav_down && menu_cursor < 1 {
+                            menu_cursor += 1;
+                            sfx.beep(700.0, 20);
+                        }
+                        if ok {
+                            match menu_cursor {
+                                0 => {
+                                    data.sound_on = !data.sound_on;
+                                    if data.sound_on {
+                                        sfx.beep(900.0, 40);
+                                    }
+                                }
+                                _ => {
+                                    data.vibro_on = !data.vibro_on;
+                                    if data.vibro_on {
+                                        sfx.vibro(120);
+                                    }
+                                }
+                            }
+                            save::save(&data);
+                        }
+                        if back {
+                            scene = SCENE_MENU;
+                            menu_cursor = 2;
                         }
                     }
                 }
 
-                // снапшот для рендера — вне лока ввода
+                // снапшот для рендера
                 let mut snap = Snapshot {
                     scene,
                     player_x: game.player.x,
                     player_y: game.player.y - game.camera_y,
                     score: game.score,
-                    high_score,
+                    high_score: data.high,
+                    run_coins: game.run_coins,
+                    coins_total: data.coins,
+                    skin_owned: data.owned,
+                    skin_selected: data.skin,
+                    sound_on: data.sound_on,
+                    vibro_on: data.vibro_on,
+                    new_record,
+                    menu_cursor,
+                    anim: beat,
                     ..Snapshot::EMPTY
                 };
                 let mut count = 0;
@@ -383,35 +389,43 @@ fn main(_args: Option<&CStr>) -> i32 {
                         PlatformKind::Breakable { broken: false } => 2u8,
                         PlatformKind::Breakable { broken: true } => 3u8,
                     };
-                    snap.platforms[count] = (p.x, p.y - game.camera_y, kind, p.has_spring);
+                    let has_coin = p.coin_y < f32::MAX;
+                    snap.platforms[count] = (p.x, p.y - game.camera_y, kind, p.has_spring, has_coin);
                     count += 1;
                 }
                 snap.platform_count = count;
-                fmt_u32(game.score, &mut snap.score_text);
-                fmt_u32(high_score, &mut snap.high_text);
+                let mut ecount = 0;
+                for e in game.enemies.iter() {
+                    if e.alive && ecount < MAX_ENEMIES {
+                        snap.enemies[ecount] = (e.x, e.y - game.camera_y);
+                        ecount += 1;
+                    }
+                }
+                snap.enemy_count = ecount;
 
-                snap.heartbeat = beat.wrapping_add(1);
-                snap.input_count = shared.input_count.load(Ordering::Relaxed);
                 shared.snap = snap;
 
-                // троттлинг: геймплей 30fps, статика 250ms
-                let interval = if scene == SCENE_PLAYING { 2 } else { 15 };
+                sfx.enabled = data.sound_on;
+                sfx.tick();
+
+                let interval = if scene == SCENE_PLAYING { 2 } else { 4 };
                 if beat % interval == 0 {
                     sys::view_port_update(view_port);
                 }
-                // ВАЖНО: sleep() крейта — это furi_delay_us, ЧИСТЫЙ BUSY-WAIT.
-                // Он крутил CPU на 100% и морил голодом input-сервис и CLI.
+                // ВАЖНО: furi_delay_ms — реальный сон. Никаких furi_delay_us в циклах!
                 sys::furi_delay_ms(16);
             }
-            save_high_score(high_score);
+
+            save::save(&data);
             sys::furi_pubsub_unsubscribe(input_pubsub, input_sub);
             sys::furi_record_close(c"input_events".as_ptr());
             sys::view_port_enabled_set(view_port, false);
-            sys::gui_remove_view_port(gui.as_ptr(), view_port);
+            sys::gui_remove_view_port(gui, view_port);
+            sys::furi_record_close(c"gui".as_ptr());
         }
         sys::view_port_free(view_port);
-        // Shared намеренно не освобождаем: одноразовая утечка исключает
-        // use-after-free при поздних колбэках GUI-потока.
+        sfx.release();
+        // Shared намеренно не освобождаем (см. AGENTS.md).
     }
 
     0

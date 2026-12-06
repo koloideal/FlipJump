@@ -1,4 +1,4 @@
-# flipjump
+# FlipJump
 
 Doodle Jump для Flipper Zero в вертикальной ориентации (корпус повернут по часовой).
 
@@ -21,7 +21,7 @@ cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 ```
 
 Готовый `.fap`: `rust/target/thumbv7em-none-eabihf/release/flipjump`.
-Заливка на устройство: `ufbt` scripts/runfap.py или вручную в `/ext/apps/Games/flipjump.fap`.
+Заливка на устройство: `ufbt` scripts/runfap.py или вручную в `/ext/apps/Games/FlipJump.fap`.
 
 ## Геймплей
 
