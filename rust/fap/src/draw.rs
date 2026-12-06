@@ -9,7 +9,7 @@ use crate::{Snapshot, SCENE_GAME_OVER, SCENE_MENU, SCENE_PAUSE, SCENE_PLAYING, S
 
 pub const SKIN_COUNT: u8 = 10;
 pub const SKIN_NAMES: [&[u8]; 10] = [
-    b"classic\0", b"ghost\0", b"robot\0", b"frog\0", b"king\0",
+    b"basic\0", b"ghost\0", b"robot\0", b"frog\0", b"king\0",
     b"ninja\0", b"alien\0", b"cat\0", b"skull\0", b"ufo\0",
 ];
 pub const SKIN_PRICES: [u32; 10] = [0, 50, 120, 200, 350, 500, 700, 1000, 1500, 2500];
@@ -278,10 +278,11 @@ unsafe fn draw_menu(canvas: *mut sys::Canvas, snap: &Snapshot) {
         sys::canvas_set_font(canvas, sys::FontSecondary);
         coin_count_centered(canvas, snap.coins_total, 32);
 
-        // прыгающий талисман в выбранном скине
+        // прыгающий талисман в выбранном скине: нижняя точка y=52,
+        // верхняя y=42 — не достает до строки монеток (y32)
         let phase = (snap.anim & 0x3F) as i32; // 0..63
-        let bounce = ((phase - 32) * (phase - 32) / 64).min(14); // парабола 0..14
-        player(canvas, 27, 46 - bounce, snap.skin_selected);
+        let bounce = ((phase - 32) * (phase - 32) / 102).min(10); // парабола 0..10
+        player(canvas, 27, 52 - bounce, snap.skin_selected);
 
         // пункты меню по центру, курсор слева от текста
         for (i, item) in MENU_ITEMS.iter().enumerate() {
@@ -294,7 +295,7 @@ unsafe fn draw_menu(canvas: *mut sys::Canvas, snap: &Snapshot) {
             sys::canvas_draw_str(canvas, x, y, ptr);
         }
 
-        centered(canvas, c"v1.1".as_ptr(), 122);
+        centered(canvas, c"powered by kolo".as_ptr(), 122);
     }
 }
 
@@ -402,16 +403,16 @@ const PAUSE_ITEMS: [&[u8]; 3] = [b"continue\0", b"main menu\0", b"exit\0"];
 
 unsafe fn draw_pause(canvas: *mut sys::Canvas, snap: &Snapshot) {
     unsafe {
-        banner(canvas, c"paused".as_ptr(), 30);
+        banner(canvas, c"paused".as_ptr(), 16);
 
         sys::canvas_set_font(canvas, sys::FontSecondary);
         // счет текущего забега
         let mut buf = [0u8; 12];
         crate::fmt_u32(snap.score, &mut buf);
-        centered(canvas, buf.as_ptr() as *const core::ffi::c_char, 50);
+        centered(canvas, buf.as_ptr() as *const core::ffi::c_char, 40);
 
         for (i, item) in PAUSE_ITEMS.iter().enumerate() {
-            let y = 66 + (i as i32) * 14;
+            let y = 58 + (i as i32) * 14;
             let ptr = item.as_ptr() as *const core::ffi::c_char;
             let x = (W - cw(canvas, ptr)) / 2;
             if snap.menu_cursor as usize == i {
