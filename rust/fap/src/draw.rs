@@ -44,11 +44,63 @@ pub unsafe fn banner(canvas: *mut sys::Canvas, text: *const core::ffi::c_char, y
     unsafe {
         sys::canvas_set_font(canvas, sys::FontPrimary);
         let w = cw(canvas, text) + 8;
-        let x = (W - w) / 2;
-        sys::canvas_draw_box(canvas, x, y, w as usize, 12);
+        let x = ((W - w) / 2).max(0);
+        cbox(canvas, x, y, w, 12);
         sys::canvas_set_color(canvas, sys::ColorWhite);
         sys::canvas_draw_str(canvas, x + 4, y + 9, text);
         sys::canvas_set_color(canvas, sys::ColorBlack);
+    }
+}
+
+
+const H: i32 = 128;
+
+/// box с клиппингом под экран 64x128.
+fn cbox(canvas: *mut sys::Canvas, x: i32, y: i32, w: i32, h: i32) {
+    let x0 = x.max(0);
+    let y0 = y.max(0);
+    let x1 = (x + w).min(W);
+    let y1 = (y + h).min(H);
+    if x1 > x0 && y1 > y0 {
+        unsafe {
+            sys::canvas_draw_box(canvas, x0, y0, (x1 - x0) as usize, (y1 - y0) as usize);
+        }
+    }
+}
+
+/// frame (контур) с клиппингом: рисуем как 4 линии.
+fn cframe(canvas: *mut sys::Canvas, x: i32, y: i32, w: i32, h: i32) {
+    cline(canvas, x, y, x + w - 1, y);
+    cline(canvas, x, y + h - 1, x + w - 1, y + h - 1);
+    cline(canvas, x, y, x, y + h - 1);
+    cline(canvas, x + w - 1, y, x + w - 1, y + h - 1);
+}
+
+/// линия с клиппингом: концы прижимаются в экран (для коротких
+/// сегментов искажение незаметно, зато ничего не уходит в unsigned-wrap).
+fn cline(canvas: *mut sys::Canvas, x1: i32, y1: i32, x2: i32, y2: i32) {
+    let cx = |v: i32| v.clamp(0, W - 1);
+    let cy = |v: i32| v.clamp(0, H - 1);
+    unsafe {
+        sys::canvas_draw_line(canvas, cx(x1), cy(y1), cx(x2), cy(y2));
+    }
+}
+
+/// точка, только если внутри экрана.
+fn cdot(canvas: *mut sys::Canvas, x: i32, y: i32) {
+    if x >= 0 && x < W && y >= 0 && y < H {
+        unsafe {
+            sys::canvas_draw_dot(canvas, x, y);
+        }
+    }
+}
+
+/// диск: рисуем только если целиком в экране (краевые артефакты дороже).
+fn cdisc(canvas: *mut sys::Canvas, x: i32, y: i32, r: i32) {
+    if x - r >= 0 && x + r < W && y - r >= 0 && y + r < H {
+        unsafe {
+            sys::canvas_draw_disc(canvas, x, y, r as usize);
+        }
     }
 }
 
@@ -76,7 +128,7 @@ pub unsafe fn logo(canvas: *mut sys::Canvas) {
             for row in 0..5i32 {
                 for col in 0..3i32 {
                     if g[row as usize] & (0b100 >> col) != 0 {
-                        sys::canvas_draw_box(canvas, lx + col * 2, ly + row * 2, 2, 2);
+                        cbox(canvas, lx + col * 2, ly + row * 2, 2, 2);
                     }
                 }
             }
@@ -87,9 +139,9 @@ pub unsafe fn logo(canvas: *mut sys::Canvas) {
 /// Монетка: диск с бликом. x,y = центр.
 pub unsafe fn coin(canvas: *mut sys::Canvas, x: i32, y: i32) {
     unsafe {
-        sys::canvas_draw_disc(canvas, x, y, 3);
+        cdisc(canvas, x, y, 3);
         sys::canvas_set_color(canvas, sys::ColorWhite);
-        sys::canvas_draw_dot(canvas, x - 1, y - 1);
+        cdot(canvas, x - 1, y - 1);
         sys::canvas_set_color(canvas, sys::ColorBlack);
     }
 }
@@ -115,106 +167,106 @@ pub unsafe fn player(canvas: *mut sys::Canvas, px: i32, py: i32, skin: u8) {
         match skin {
             1 => {
                 // ghost: контур, глаза-точки, хвостик
-                sys::canvas_draw_frame(canvas, px, py, 10, 10);
-                sys::canvas_draw_disc(canvas, px + 3, py + 4, 1);
-                sys::canvas_draw_disc(canvas, px + 7, py + 4, 1);
-                sys::canvas_draw_line(canvas, px + 1, py + 9, px + 2, py + 11);
+                cframe(canvas, px, py, 10, 10);
+                cdisc(canvas, px + 3, py + 4, 1);
+                cdisc(canvas, px + 7, py + 4, 1);
+                cline(canvas, px + 1, py + 9, px + 2, py + 11);
             }
             2 => {
                 // robot: антенна, квадратные глаза
-                sys::canvas_draw_box(canvas, px, py + 1, 10, 9);
-                sys::canvas_draw_line(canvas, px + 5, py + 1, px + 5, py - 2);
-                sys::canvas_draw_disc(canvas, px + 5, py - 3, 1);
+                cbox(canvas, px, py + 1, 10, 9);
+                cline(canvas, px + 5, py + 1, px + 5, py - 2);
+                cdisc(canvas, px + 5, py - 3, 1);
                 sys::canvas_set_color(canvas, sys::ColorWhite);
-                sys::canvas_draw_box(canvas, px + 2, py + 3, 2, 2);
-                sys::canvas_draw_box(canvas, px + 6, py + 3, 2, 2);
+                cbox(canvas, px + 2, py + 3, 2, 2);
+                cbox(canvas, px + 6, py + 3, 2, 2);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
             }
             3 => {
                 // frog: широкий, глаза навыкате
-                sys::canvas_draw_box(canvas, px - 1, py + 2, 12, 8);
-                sys::canvas_draw_disc(canvas, px + 2, py + 2, 2);
-                sys::canvas_draw_disc(canvas, px + 8, py + 2, 2);
+                cbox(canvas, px - 1, py + 2, 12, 8);
+                cdisc(canvas, px + 2, py + 2, 2);
+                cdisc(canvas, px + 8, py + 2, 2);
                 sys::canvas_set_color(canvas, sys::ColorWhite);
-                sys::canvas_draw_disc(canvas, px + 2, py + 2, 1);
-                sys::canvas_draw_disc(canvas, px + 8, py + 2, 1);
+                cdisc(canvas, px + 2, py + 2, 1);
+                cdisc(canvas, px + 8, py + 2, 1);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
             }
             4 => {
                 // king: корона
-                sys::canvas_draw_box(canvas, px, py + 3, 10, 7);
-                sys::canvas_draw_line(canvas, px + 1, py + 3, px + 1, py);
-                sys::canvas_draw_line(canvas, px + 1, py, px + 3, py + 2);
-                sys::canvas_draw_line(canvas, px + 3, py + 2, px + 5, py - 1);
-                sys::canvas_draw_line(canvas, px + 5, py - 1, px + 7, py + 2);
-                sys::canvas_draw_line(canvas, px + 7, py + 2, px + 9, py);
-                sys::canvas_draw_line(canvas, px + 9, py, px + 9, py + 3);
+                cbox(canvas, px, py + 3, 10, 7);
+                cline(canvas, px + 1, py + 3, px + 1, py);
+                cline(canvas, px + 1, py, px + 3, py + 2);
+                cline(canvas, px + 3, py + 2, px + 5, py - 1);
+                cline(canvas, px + 5, py - 1, px + 7, py + 2);
+                cline(canvas, px + 7, py + 2, px + 9, py);
+                cline(canvas, px + 9, py, px + 9, py + 3);
                 sys::canvas_set_color(canvas, sys::ColorWhite);
-                sys::canvas_draw_disc(canvas, px + 3, py + 6, 1);
-                sys::canvas_draw_disc(canvas, px + 7, py + 6, 1);
+                cdisc(canvas, px + 3, py + 6, 1);
+                cdisc(canvas, px + 7, py + 6, 1);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
             }
             5 => {
                 // ninja: белая повязка с глазами и хвостами
-                sys::canvas_draw_box(canvas, px, py, 10, 10);
+                cbox(canvas, px, py, 10, 10);
                 sys::canvas_set_color(canvas, sys::ColorWhite);
-                sys::canvas_draw_box(canvas, px, py + 2, 10, 3);
+                cbox(canvas, px, py + 2, 10, 3);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
-                sys::canvas_draw_disc(canvas, px + 3, py + 3, 1);
-                sys::canvas_draw_disc(canvas, px + 7, py + 3, 1);
-                sys::canvas_draw_line(canvas, px + 9, py + 2, px + 11, py);
-                sys::canvas_draw_line(canvas, px + 9, py + 3, px + 11, py + 4);
+                cdisc(canvas, px + 3, py + 3, 1);
+                cdisc(canvas, px + 7, py + 3, 1);
+                cline(canvas, px + 9, py + 2, px + 11, py);
+                cline(canvas, px + 9, py + 3, px + 11, py + 4);
             }
             6 => {
                 // alien: большая голова-диск, огромные глаза
-                sys::canvas_draw_disc(canvas, px + 5, py + 5, 5);
+                cdisc(canvas, px + 5, py + 5, 5);
                 sys::canvas_set_color(canvas, sys::ColorWhite);
-                sys::canvas_draw_disc(canvas, px + 3, py + 4, 2);
-                sys::canvas_draw_disc(canvas, px + 7, py + 4, 2);
+                cdisc(canvas, px + 3, py + 4, 2);
+                cdisc(canvas, px + 7, py + 4, 2);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
-                sys::canvas_draw_disc(canvas, px + 3, py + 4, 1);
-                sys::canvas_draw_disc(canvas, px + 7, py + 4, 1);
+                cdisc(canvas, px + 3, py + 4, 1);
+                cdisc(canvas, px + 7, py + 4, 1);
             }
             7 => {
                 // cat: уши, глаза, усы
-                sys::canvas_draw_box(canvas, px + 1, py + 2, 8, 8);
-                sys::canvas_draw_line(canvas, px + 1, py + 2, px + 1, py);
-                sys::canvas_draw_line(canvas, px + 1, py, px + 3, py + 2);
-                sys::canvas_draw_line(canvas, px + 8, py + 2, px + 8, py);
-                sys::canvas_draw_line(canvas, px + 8, py, px + 6, py + 2);
+                cbox(canvas, px + 1, py + 2, 8, 8);
+                cline(canvas, px + 1, py + 2, px + 1, py);
+                cline(canvas, px + 1, py, px + 3, py + 2);
+                cline(canvas, px + 8, py + 2, px + 8, py);
+                cline(canvas, px + 8, py, px + 6, py + 2);
                 sys::canvas_set_color(canvas, sys::ColorWhite);
-                sys::canvas_draw_disc(canvas, px + 3, py + 5, 1);
-                sys::canvas_draw_disc(canvas, px + 7, py + 5, 1);
+                cdisc(canvas, px + 3, py + 5, 1);
+                cdisc(canvas, px + 7, py + 5, 1);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
-                sys::canvas_draw_line(canvas, px - 1, py + 6, px + 1, py + 6);
-                sys::canvas_draw_line(canvas, px + 9, py + 6, px + 11, py + 6);
+                cline(canvas, px - 1, py + 6, px + 1, py + 6);
+                cline(canvas, px + 9, py + 6, px + 11, py + 6);
             }
             8 => {
                 // skull: контур, большие глазницы, зубы
-                sys::canvas_draw_frame(canvas, px, py, 10, 9);
-                sys::canvas_draw_box(canvas, px + 1, py + 2, 3, 3);
-                sys::canvas_draw_box(canvas, px + 6, py + 2, 3, 3);
-                sys::canvas_draw_line(canvas, px + 3, py + 7, px + 3, py + 8);
-                sys::canvas_draw_line(canvas, px + 5, py + 7, px + 5, py + 8);
-                sys::canvas_draw_line(canvas, px + 7, py + 7, px + 7, py + 8);
+                cframe(canvas, px, py, 10, 9);
+                cbox(canvas, px + 1, py + 2, 3, 3);
+                cbox(canvas, px + 6, py + 2, 3, 3);
+                cline(canvas, px + 3, py + 7, px + 3, py + 8);
+                cline(canvas, px + 5, py + 7, px + 5, py + 8);
+                cline(canvas, px + 7, py + 7, px + 7, py + 8);
             }
             9 => {
                 // ufo: тарелка + купол + огоньки
-                sys::canvas_draw_box(canvas, px - 1, py + 5, 12, 3);
-                sys::canvas_draw_disc(canvas, px + 5, py + 4, 3);
+                cbox(canvas, px - 1, py + 5, 12, 3);
+                cdisc(canvas, px + 5, py + 4, 3);
                 sys::canvas_set_color(canvas, sys::ColorWhite);
-                sys::canvas_draw_disc(canvas, px + 5, py + 4, 1);
-                sys::canvas_draw_dot(canvas, px + 1, py + 6);
-                sys::canvas_draw_dot(canvas, px + 5, py + 6);
-                sys::canvas_draw_dot(canvas, px + 9, py + 6);
+                cdisc(canvas, px + 5, py + 4, 1);
+                cdot(canvas, px + 1, py + 6);
+                cdot(canvas, px + 5, py + 6);
+                cdot(canvas, px + 9, py + 6);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
             }
             _ => {
                 // classic
-                sys::canvas_draw_box(canvas, px, py, 10, 10);
+                cbox(canvas, px, py, 10, 10);
                 sys::canvas_set_color(canvas, sys::ColorWhite);
-                sys::canvas_draw_disc(canvas, px + 3, py + 3, 1);
-                sys::canvas_draw_disc(canvas, px + 6, py + 3, 1);
+                cdisc(canvas, px + 3, py + 3, 1);
+                cdisc(canvas, px + 6, py + 3, 1);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
             }
         }
@@ -224,24 +276,24 @@ pub unsafe fn player(canvas: *mut sys::Canvas, px: i32, py: i32, skin: u8) {
 /// Враг: мохнатый монстр с рогами. x,y = центр. Броня — лобовая пластина.
 pub unsafe fn enemy(canvas: *mut sys::Canvas, x: i32, y: i32, armored: bool) {
     unsafe {
-        sys::canvas_draw_box(canvas, x - 6, y - 4, 12, 10);
-        sys::canvas_draw_line(canvas, x - 6, y - 4, x - 8, y - 7);
-        sys::canvas_draw_line(canvas, x - 8, y - 7, x - 4, y - 7);
-        sys::canvas_draw_line(canvas, x + 6, y - 4, x + 8, y - 7);
-        sys::canvas_draw_line(canvas, x + 8, y - 7, x + 4, y - 7);
+        cbox(canvas, x - 6, y - 4, 12, 10);
+        cline(canvas, x - 6, y - 4, x - 8, y - 7);
+        cline(canvas, x - 8, y - 7, x - 4, y - 7);
+        cline(canvas, x + 6, y - 4, x + 8, y - 7);
+        cline(canvas, x + 8, y - 7, x + 4, y - 7);
         sys::canvas_set_color(canvas, sys::ColorWhite);
-        sys::canvas_draw_box(canvas, x - 4, y - 2, 2, 2);
-        sys::canvas_draw_box(canvas, x + 2, y - 2, 2, 2);
-        sys::canvas_draw_line(canvas, x - 3, y + 3, x + 3, y + 3);
+        cbox(canvas, x - 4, y - 2, 2, 2);
+        cbox(canvas, x + 2, y - 2, 2, 2);
+        cline(canvas, x - 3, y + 3, x + 3, y + 3);
         sys::canvas_set_color(canvas, sys::ColorBlack);
         if armored {
             // лобовая пластина с заклепками поверх всего
             sys::canvas_set_color(canvas, sys::ColorWhite);
-            sys::canvas_draw_box(canvas, x - 5, y - 3, 10, 4);
+            cbox(canvas, x - 5, y - 3, 10, 4);
             sys::canvas_set_color(canvas, sys::ColorBlack);
-            sys::canvas_draw_frame(canvas, x - 5, y - 3, 10, 4);
-            sys::canvas_draw_dot(canvas, x - 3, y - 1);
-            sys::canvas_draw_dot(canvas, x + 3, y - 1);
+            cframe(canvas, x - 5, y - 3, 10, 4);
+            cdot(canvas, x - 3, y - 1);
+            cdot(canvas, x + 3, y - 1);
         }
     }
 }
@@ -249,8 +301,8 @@ pub unsafe fn enemy(canvas: *mut sys::Canvas, x: i32, y: i32, armored: bool) {
 /// Пружина на платформе: x,y = левый верх платформы. Зона x+4..x+16.
 pub unsafe fn spring(canvas: *mut sys::Canvas, x: i32, y: i32) {
     unsafe {
-        sys::canvas_draw_box(canvas, x + 7, y - 3, 6, 2);
-        sys::canvas_draw_line(canvas, x + 8, y - 1, x + 12, y - 2);
+        cbox(canvas, x + 7, y - 3, 6, 2);
+        cline(canvas, x + 8, y - 1, x + 12, y - 2);
     }
 }
 
@@ -311,20 +363,20 @@ unsafe fn draw_game(canvas: *mut sys::Canvas, snap: &Snapshot) {
             let (xi, yi) = (x as i32, y as i32);
             match kind {
                 0 => {
-                    sys::canvas_draw_box(canvas, xi, yi, 20, 4);
+                    cbox(canvas, xi, yi, 20, 4);
                 }
                 1 => {
-                    sys::canvas_draw_frame(canvas, xi, yi, 20, 4);
-                    sys::canvas_draw_dot(canvas, xi + 10, yi + 2);
+                    cframe(canvas, xi, yi, 20, 4);
+                    cdot(canvas, xi + 10, yi + 2);
                 }
                 2 => {
-                    sys::canvas_draw_frame(canvas, xi, yi, 20, 4);
-                    sys::canvas_draw_line(canvas, xi + 6, yi, xi + 10, yi + 3);
-                    sys::canvas_draw_line(canvas, xi + 10, yi + 3, xi + 14, yi);
+                    cframe(canvas, xi, yi, 20, 4);
+                    cline(canvas, xi + 6, yi, xi + 10, yi + 3);
+                    cline(canvas, xi + 10, yi + 3, xi + 14, yi);
                 }
                 _ => {
-                    sys::canvas_draw_box(canvas, xi, yi, 8, 3);
-                    sys::canvas_draw_box(canvas, xi + 12, yi + 2, 8, 3);
+                    cbox(canvas, xi, yi, 8, 3);
+                    cbox(canvas, xi + 12, yi + 2, 8, 3);
                 }
             }
             if has_spring {
@@ -346,7 +398,7 @@ unsafe fn draw_game(canvas: *mut sys::Canvas, snap: &Snapshot) {
         for i in 0..snap.bullet_count {
             let (x, y) = snap.bullets[i];
             if y > -4.0 && y < 132.0 {
-                sys::canvas_draw_box(canvas, x as i32 - 1, y as i32 - 4, 3, 5);
+                cbox(canvas, x as i32 - 1, y as i32 - 4, 3, 5);
             }
         }
 
@@ -450,7 +502,7 @@ unsafe fn draw_shop(canvas: *mut sys::Canvas, snap: &Snapshot) {
 
             // выделение — рамка, без инверсии (иначе превью сливается)
             if selected {
-                sys::canvas_draw_frame(canvas, 1, top, 62, 16);
+                cframe(canvas, 1, top, 62, 16);
             }
 
             player(canvas, 4, top + 3, i);
