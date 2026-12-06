@@ -330,73 +330,62 @@ unsafe fn draw_menu(canvas: *mut sys::Canvas, snap: &Snapshot) {
         sys::canvas_set_font(canvas, sys::FontSecondary);
         coin_count_centered(canvas, snap.coins_total, 32);
 
-        // ---- правая шахта x45..63: демка прыжков ----
-        // стенки с клепками, ползущими вниз — иллюзия подъема
-        cline(canvas, 45, 38, 45, 118);
-        cline(canvas, 63, 38, 63, 118);
-        let tick_drift = (snap.anim as i32 / 4) % 10;
-        let mut ty = 38 + tick_drift;
-        while ty < 118 {
-            cline(canvas, 45, ty, 47, ty);
-            cline(canvas, 61, ty, 63, ty);
-            ty += 10;
-        }
-        // мини-платформы поочередно слева/справа, ползут вниз, цикл 27px
-        let drift = (snap.anim as i32 / 2) % 27;
+        // ---- правая часть: минимализм — плитки бегут вниз, джампер
+        // прыгает вертикально на месте (иллюзия подъема) ----
+        let drift = (snap.anim as i32 / 2) % 32; // цикл 32px
         for k in 0..4i32 {
-            let py = 30 + k * 27 + drift;
-            if py < 40 || py > 116 {
+            let py = 34 + k * 32 + drift;
+            if py < 38 || py > 118 {
                 continue;
             }
-            let pxx = if k % 2 == 0 { 47 } else { 53 };
-            cbox(canvas, pxx, py, 9, 2);
+            // легкое чередование позиции плиток
+            let pxx = if k % 2 == 0 { 48 } else { 52 };
+            cbox(canvas, pxx, py, 10, 3);
         }
-        // талисман прыгает в центре шахты
+        // джампер: вертикальный прыжок на месте, цикл ~1 сек
         let phase = (snap.anim & 0x3F) as i32; // 0..63
         let bounce = ((phase - 32) * (phase - 32) / 80).min(12);
-        // легкий свинг влево-вправо вслед за платформами
-        let sway = ((snap.anim as i32 / 16) % 2) * 4;
-        player(canvas, 48 + sway, 92 - bounce, snap.skin_selected);
+        player(canvas, 50, 88 - bounce, snap.skin_selected);
 
         // ---- пункты меню: левая колонка с иконками ----
         for (i, item) in MENU_ITEMS.iter().enumerate() {
             let y = 72 + (i as i32) * 14;
             let ptr = item.as_ptr() as *const core::ffi::c_char;
             if snap.menu_cursor as usize == i {
-                cframe(canvas, 1, y - 8, 41, 13);
+                cframe(canvas, 0, y - 8, 40, 13);
             }
             // иконка 8x8 примерно в x4..12
             let iy = y - 7;
             match i {
                 0 => {
                     // play: треугольник
-                    cline(canvas, 6, iy, 6, iy + 7);
-                    cline(canvas, 6, iy, 11, iy + 3);
-                    cline(canvas, 6, iy + 7, 11, iy + 3);
+                    cline(canvas, 4, iy, 4, iy + 7);
+                    cline(canvas, 4, iy, 9, iy + 3);
+                    cline(canvas, 4, iy + 7, 9, iy + 3);
                 }
                 1 => {
                     // skins: маечка
-                    cline(canvas, 5, iy + 1, 4, iy + 3);
-                    cline(canvas, 5, iy + 1, 6, iy);
-                    cline(canvas, 6, iy, 8, iy);
-                    cline(canvas, 8, iy, 9, iy + 1);
-                    cline(canvas, 9, iy + 1, 10, iy + 3);
-                    cline(canvas, 4, iy + 3, 5, iy + 4);
-                    cline(canvas, 10, iy + 3, 9, iy + 4);
-                    cline(canvas, 5, iy + 4, 5, iy + 7);
-                    cline(canvas, 9, iy + 4, 9, iy + 7);
-                    cline(canvas, 5, iy + 7, 9, iy + 7);
+                    cline(canvas, 4, iy + 1, 3, iy + 3);
+                    cline(canvas, 4, iy + 1, 5, iy);
+                    cline(canvas, 5, iy, 7, iy);
+                    cline(canvas, 7, iy, 8, iy + 1);
+                    cline(canvas, 8, iy + 1, 9, iy + 3);
+                    cline(canvas, 3, iy + 3, 4, iy + 4);
+                    cline(canvas, 9, iy + 3, 8, iy + 4);
+                    cline(canvas, 4, iy + 4, 4, iy + 7);
+                    cline(canvas, 8, iy + 4, 8, iy + 7);
+                    cline(canvas, 4, iy + 7, 8, iy + 7);
                 }
                 _ => {
                     // settings: шестеренка — круг + спицы
-                    cdisc(canvas, 7, iy + 4, 2);
-                    cline(canvas, 7, iy, 7, iy + 1);
-                    cline(canvas, 7, iy + 7, 7, iy + 8);
-                    cline(canvas, 3, iy + 4, 4, iy + 4);
-                    cline(canvas, 10, iy + 4, 11, iy + 4);
+                    cdisc(canvas, 6, iy + 4, 2);
+                    cline(canvas, 6, iy, 6, iy + 1);
+                    cline(canvas, 6, iy + 7, 6, iy + 8);
+                    cline(canvas, 2, iy + 4, 3, iy + 4);
+                    cline(canvas, 9, iy + 4, 10, iy + 4);
                 }
             }
-            sys::canvas_draw_str(canvas, 16, y, ptr);
+            sys::canvas_draw_str(canvas, 13, y, ptr);
         }
 
         centered(canvas, c"made by kolo".as_ptr(), 122);
@@ -518,9 +507,10 @@ unsafe fn draw_pause(canvas: *mut sys::Canvas, snap: &Snapshot) {
         for (i, item) in PAUSE_ITEMS.iter().enumerate() {
             let y = 66 + (i as i32) * 14;
             let ptr = item.as_ptr() as *const core::ffi::c_char;
-            let x = (W - cw(canvas, ptr)) / 2;
+            let w = cw(canvas, ptr);
+            let x = (W - w) / 2;
             if snap.menu_cursor as usize == i {
-                sys::canvas_draw_str(canvas, x - 9, y, c">".as_ptr());
+                cframe(canvas, x - 5, y - 8, w + 10, 13);
             }
             sys::canvas_draw_str(canvas, x, y, ptr);
         }
