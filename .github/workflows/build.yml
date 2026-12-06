@@ -6,14 +6,19 @@ on:
   workflow_dispatch:
 
 jobs:
-  c-legacy-build:
+  c-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build legacy C version with ufbt
+      - name: Build C version with ufbt
         uses: flipperdevices/flipperzero-ufbt-action@v0.1
         with:
           app-dir: c
+      - name: Run C core host tests
+        run: |
+          cd c/hosttest
+          gcc -O2 -ffp-contract=off -Wall -o test_core test_core.c ../core/game.c -lm
+          ./test_core
       - uses: actions/upload-artifact@v4
         with:
           name: flipjump-c-fap
@@ -29,7 +34,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: thumbv7em-none-eabihf
-      - run: cargo test -p flipjump-core
+      - run: cargo test -p flipjump-core --target x86_64-unknown-linux-gnu
       - run: cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
       - uses: actions/upload-artifact@v4
         with:
