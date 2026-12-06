@@ -8,13 +8,22 @@ on:
 jobs:
   c-build:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        sdk: [momentum, official]
     steps:
       - uses: actions/checkout@v4
-      - name: Build C version with ufbt
+      - name: Build C version with ufbt (momentum SDK)
+        if: matrix.sdk == 'momentum'
         uses: flipperdevices/flipperzero-ufbt-action@v0.1
         with:
           app-dir: c
           sdk-index-url: https://up.momentum-fw.dev/firmware/directory.json
+      - name: Build C version with ufbt (official SDK)
+        if: matrix.sdk == 'official'
+        uses: flipperdevices/flipperzero-ufbt-action@v0.1
+        with:
+          app-dir: c
       - name: Run C core host tests
         run: |
           cd c/hosttest
@@ -22,7 +31,7 @@ jobs:
           ./test_core
       - uses: actions/upload-artifact@v4
         with:
-          name: flipjump-c-fap
+          name: flipjump-c-fap-${{ matrix.sdk }}
           path: c/dist/*.fap
 
   rust-build:
