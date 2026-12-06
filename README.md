@@ -28,22 +28,22 @@ Download the `.fap` (Rust or C build — your choice, they're identical) from [A
 Rust:
 
 ```console
-$ cd rust
-$ cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
+cd rust
+cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 ```
 
 C (requires [ufbt](https://github.com/flipperdevices/flipperzero-ufbt)):
 
 ```console
-$ ufbt update --index-url=https://up.momentum-fw.dev/firmware/directory.json
-$ cd c && ufbt
+ufbt update --index-url=https://up.momentum-fw.dev/firmware/directory.json
+cd c && ufbt
 ```
 
 Run the core tests on the host:
 
 ```console
-$ cd rust && cargo test -p flipjump-core --target x86_64-unknown-linux-gnu
-$ cd c/hosttest && gcc -O2 -o test_core test_core.c ../core/game.c -lm && ./test_core
+cd rust && cargo test -p flipjump-core --target x86_64-unknown-linux-gnu
+cd c/hosttest && gcc -O2 -o test_core test_core.c ../core/game.c -lm && ./test_core
 ```
 
 ## 🎮 Controls
@@ -51,3 +51,7 @@ $ cd c/hosttest && gcc -O2 -o test_core test_core.c ../core/game.c -lm && ./test
 - **D-pad** (rotated): move, navigate menus
 - **OK**: start, shoot, select
 - **Back**: pause, back, exit
+
+---
+
+*powered by kolo*
