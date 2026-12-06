@@ -97,3 +97,9 @@ autopilot_score; c: host-test). В C-версии strtok_r нет в API про�
   шрифта гарантированно дает налезания при изменении контента.
 - Синхронные анимации делать чистыми функциями от счетчика кадров (u32!),
   без состояния: циклы подбирать так, чтобы периоды совпадали математически.
+
+## Каталог
+
+Подан в официальный каталог: PR flipperdevices/flipper-application-catalog#1466 (ветка koloideal/flipjump_1.0 в форке koloideal/flipper-application-catalog).
+При обновлении версии: бамп fap_version в c/application.fam + changelog.md, новый PR с новым commit_sha.
+Скриншоты для каталога — c/screenshots/ (512x256 landscape, ровно 2 цвета qFlipper, контент боком — такова ориентация фреймбуфера). assets/*.png портретные — только для README.
