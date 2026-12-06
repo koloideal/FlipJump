@@ -1,17 +1,20 @@
 # AGENTS.md — flipjump
 
-Проект: Doodle Jump для Flipper Zero на Rust, вертикальная ориентация.
-Монорепа: `rust/core` (игровая логика, host-тесты), `rust/fap` (платформенный слой),
-`c/` (legacy C-версия, reference).
+Проект: Doodle Jump для Flipper Zero, вертикальная ориентация.
+Две идентичные (1 в 1) реализации: Rust и C.
+Монорепа: `rust/core` + `rust/fap` и зеркально `c/core` + `c/fap` + `c/hosttest`.
+В сурсах нет комментариев — и не добавлять.
 
 ## Сборка и деплой
 
 ```sh
 cd rust
-cargo test -p flipjump-core                                    # тесты ядра на хосте
+cargo test -p flipjump-core --target x86_64-unknown-linux-gnu   # тесты ядра на хосте
 cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 # .fap: rust/target/thumbv7em-none-eabihf/release/flipjump
 
+# C-версия: cd c && ufbt  (готовый dist/flipjump_c.fap)
+# host-тесты C-ядра: cd c/hosttest && gcc -O2 -o test_core test_core.c ../core/game.c -lm && ./test_core
 # деплой (нужен venv с pyserial+colorlog, ufbt-скрипты в ~/.ufbt/current/scripts):
 fuser -k /dev/ttyACM0 2>/dev/null; sleep 1
 timeout 25 /tmp/flipjump-ufbt-venv/bin/python3 -u /home/kolo/.ufbt/current/scripts/runfap.py \
@@ -52,11 +55,24 @@ timeout 25 /tmp/flipjump-ufbt-venv/bin/python3 -u /home/kolo/.ufbt/current/scrip
 7. **`Shared` намеренно утекает** (Box::leak) — исключает use-after-free при
    поздних колбэках на teardown.
 
-## Физика (выстрадано тестами на железе)
+## Физика и генерация (выстрадано тестами на железе)
 
-GRAVITY=400, JUMP_VELOCITY=-195, HSPEED=55, зазоры платформ 22–38px.
-Прыжок ~47px. Правило: максимум зазора всегда заметно меньше высоты прыжка,
-иначе появляются непроходимые пропасти (проверено автопилотом в тестах).
+Сложность линейная бесконечная: d = score/1500, гравитация 260+90d, прыжок
+-(160+34d), зазоры (26+2d)..(34+4.5d). Высота прыжка растет быстрее зазоров.
+Ключевой инвариант генератора: горизонтальное смещение соседних платформ
+ограничено физически достижимой дистанцией с запасом ~45% (цепочка
+достижимости) — без этого на высокой сложности платформы на дальней стороне
+экрана становятся недостижимыми: время полета падает с ростом гравитации,
+а горизонтальная скорость константна.
+
+## Две реализации
+
+Rust и C версии обязаны оставаться идентичными 1 в 1: любое изменение логики
+вносится в обе. Сверка: автопилот на сиде 123 набирает ровно 115 в обеих
+(rust: cargo run -p flipjump-core --target x86_64-unknown-linux-gnu --example
+autopilot_score; c: host-test). В C-версии strtok_r нет в API прошивки —
+парсинг вручную; сборка через ufbt из каталога c/, sources в application.fam
+перечислены явно (иначе в бинарь попадут hosttest).
 
 ## Диагностика фризов (если вернутся)
 
