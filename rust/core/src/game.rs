@@ -13,20 +13,23 @@ pub const PLATFORM_H: f32 = 4.0;
 pub const MAX_PLATFORMS: usize = 16;
 pub const MAX_ENEMIES: usize = 4;
 
-/// Сложность: 0 в начале, 1 к ~1500 очкам.
+/// Сложность растет линейно и бесконечно: d = score/1500 без потолка.
+/// Физика подобрана так, чтобы высота прыжка всегда обгоняла зазоры:
+/// h(d) = v^2/2g растет как ~6.4d, зазоры — как ~4.5d.
 const DIFFICULTY_SCALE: f32 = 1500.0;
-
-/// Физика: медленный «плавающий» старт, бодрый хай-энд.
-const GRAVITY_START: f32 = 260.0;
-const GRAVITY_END: f32 = 650.0;
-const JUMP_START: f32 = -160.0;
-const JUMP_END: f32 = -235.0;
-const SPRING_START: f32 = -300.0;
-const SPRING_END: f32 = -420.0;
+const GRAVITY_BASE: f32 = 260.0;
+const GRAVITY_SLOPE: f32 = 90.0;
+const JUMP_BASE: f32 = 160.0;
+const JUMP_SLOPE: f32 = 34.0;
+const SPRING_BASE: f32 = 280.0;
+const SPRING_SLOPE: f32 = 56.0;
 
 pub const HORIZONTAL_SPEED: f32 = 55.0;
-pub const MOVING_PLATFORM_SPEED: f32 = 22.0;
-pub const ENEMY_SPEED: f32 = 14.0;
+
+/// Пули.
+pub const MAX_BULLETS: usize = 4;
+pub const BULLET_SPEED: f32 = 300.0;
+pub const FIRE_COOLDOWN: f32 = 0.35;
 
 /// Позиция игрока от верха экрана, выше которой камера следует за ним.
 pub const CAMERA_THRESHOLD: f32 = 48.0;
@@ -39,6 +42,8 @@ pub const EV_SPRING: u8 = 1 << 1;
 pub const EV_COIN: u8 = 2 << 2;
 pub const EV_STOMP: u8 = 1 << 3;
 pub const EV_DEATH: u8 = 1 << 4;
+pub const EV_SHOT: u8 = 1 << 5;
+pub const EV_KILL: u8 = 1 << 6;
 
 #[derive(Clone, Copy, Default)]
 pub struct Input {
@@ -101,6 +106,21 @@ pub struct Enemy {
     pub range: f32,
     pub vel: f32,
     pub alive: bool,
+    /// 1 = обычный, 2 = бронированный.
+    pub hp: u8,
+}
+
+impl Enemy {
+    pub fn armored(&self) -> bool {
+        self.hp > 1
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Bullet {
+    pub x: f32,
+    pub y: f32,
+    pub active: bool,
 }
 
 pub struct Player {
@@ -122,14 +142,12 @@ pub struct Game {
     pub run_coins: u32,
     /// События с последнего шага (EV_*), платформа чистит после обработки.
     pub events: u8,
+    pub bullets: [Bullet; MAX_BULLETS],
+    fire_cd: f32,
     rng: Xorshift32,
     gen_top_y: f32,
     start_y: f32,
     min_player_y: f32,
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 impl Game {
@@ -151,7 +169,10 @@ impl Game {
                 range: 0.0,
                 vel: 0.0,
                 alive: false,
+                hp: 1,
             }; MAX_ENEMIES],
+            bullets: [Bullet { x: 0.0, y: 0.0, active: false }; MAX_BULLETS],
+            fire_cd: 0.0,
             camera_y: -SCREEN_H,
             score: 0,
             run_coins: 0,
@@ -180,21 +201,43 @@ impl Game {
         !self.player.alive
     }
 
-    /// Сложность 0..1.
+    /// Сложность: линейная, без потолка. 0 в начале, 1 на ~1500 очках, дальше растет.
     pub fn difficulty(&self) -> f32 {
-        (self.score as f32 / DIFFICULTY_SCALE).min(1.0)
+        self.score as f32 / DIFFICULTY_SCALE
     }
 
     pub fn gravity(&self) -> f32 {
-        lerp(GRAVITY_START, GRAVITY_END, self.difficulty())
+        GRAVITY_BASE + GRAVITY_SLOPE * self.difficulty()
     }
 
     pub fn jump_velocity(&self) -> f32 {
-        lerp(JUMP_START, JUMP_END, self.difficulty())
+        -(JUMP_BASE + JUMP_SLOPE * self.difficulty())
     }
 
     pub fn spring_velocity(&self) -> f32 {
-        lerp(SPRING_START, SPRING_END, self.difficulty())
+        -(SPRING_BASE + SPRING_SLOPE * self.difficulty())
+    }
+
+    pub fn moving_platform_speed(&self) -> f32 {
+        22.0 + 6.0 * self.difficulty()
+    }
+
+    pub fn enemy_speed(&self) -> f32 {
+        14.0 + 5.0 * self.difficulty()
+    }
+
+    /// Выстрел: пуля летит вверх от игрока, если перезарядка прошла.
+    pub fn fire(&mut self) {
+        if self.fire_cd > 0.0 || !self.player.alive {
+            return;
+        }
+        if let Some(b) = self.bullets.iter_mut().find(|b| !b.active) {
+            b.x = self.player.x;
+            b.y = self.player.y;
+            b.active = true;
+            self.fire_cd = FIRE_COOLDOWN;
+            self.events |= EV_SHOT;
+        }
     }
 
     /// Один фиксированный шаг симуляции, dt в секундах.
@@ -203,6 +246,9 @@ impl Game {
             return;
         }
         self.events = 0;
+        if self.fire_cd > 0.0 {
+            self.fire_cd -= dt;
+        }
 
         // --- горизонтальное движение с wrap-around ---
         self.player.x += input.axis() * HORIZONTAL_SPEED * dt;
@@ -331,6 +377,44 @@ impl Game {
             }
         }
 
+        // --- пули: полет вверх и попадания по врагам ---
+        for bi in 0..MAX_BULLETS {
+            if !self.bullets[bi].active {
+                continue;
+            }
+            self.bullets[bi].y -= BULLET_SPEED * dt;
+            if self.bullets[bi].y < self.camera_y - 16.0 {
+                self.bullets[bi].active = false;
+                continue;
+            }
+            let bx = self.bullets[bi].x;
+            let by = self.bullets[bi].y;
+            for ei in 0..MAX_ENEMIES {
+                let e = self.enemies[ei];
+                if !e.alive {
+                    continue;
+                }
+                // попадание: пуля в боксе врага +-7, с учетом wrap
+                let mut dx = (bx - e.x).abs();
+                if dx > SCREEN_W / 2.0 {
+                    dx = SCREEN_W - dx;
+                }
+                if dx < 7.0 && by > e.y - 7.0 && by < e.y + 7.0 {
+                    self.bullets[bi].active = false;
+                    let hp = self.enemies[ei].hp.saturating_sub(1);
+                    self.enemies[ei].hp = hp;
+                    if hp == 0 {
+                        self.enemies[ei].alive = false;
+                        self.run_coins += if e.armored() { 4 } else { 1 };
+                        self.events |= EV_KILL;
+                    } else {
+                        self.events |= EV_STOMP; // звон брони
+                    }
+                    break;
+                }
+            }
+        }
+
         // --- враги: топтание или смерть (по индексам, чтобы не держать borrow) ---
         let (px, py, pvy) = (self.player.x, self.player.y, self.player.vy);
         let px0 = px - PLAYER_W / 2.0;
@@ -353,9 +437,13 @@ impl Game {
                 continue;
             }
             if pvy > 0.0 && prev_bottom <= ey0 + 2.0 {
-                // топнули сверху
-                self.enemies[ei].alive = false;
-                self.run_coins += 2;
+                // топнули сверху: сносим hp, броня переживает первый удар
+                let hp = self.enemies[ei].hp.saturating_sub(1);
+                self.enemies[ei].hp = hp;
+                if hp == 0 {
+                    self.enemies[ei].alive = false;
+                    self.run_coins += if e.armored() { 4 } else { 2 };
+                }
                 self.player.y = ey0 - PLAYER_H;
                 self.player.vy = self.jump_velocity();
                 self.events |= EV_STOMP;
@@ -414,21 +502,23 @@ impl Game {
 
     fn spawn_platform(&mut self) -> bool {
         let diff = self.difficulty();
+        let move_speed = self.moving_platform_speed();
+        let enemy_speed = self.enemy_speed();
         let slot = self.platforms.iter_mut().find(|p| !p.active);
         let Some(slot) = slot else { return false };
 
 
-        // с ростом сложности платформы реже (зазоры шире)
-        let gap = self.rng.range_f32(20.0, 28.0 + 8.0 * diff);
+        // зазоры растут линейно, но медленнее высоты прыжка — всегда достижимы
+        let gap = self.rng.range_f32(20.0 + 2.0 * diff, 28.0 + 4.5 * diff);
         let y = self.gen_top_y - gap;
         let x = self.rng.range_f32(0.0, SCREEN_W - PLATFORM_W);
 
         let roll = self.rng.next_f32();
-        let moving_p = 0.05 + 0.25 * diff;
-        let break_p = 0.05 + 0.20 * diff;
+        let moving_p = (0.05 + 0.15 * diff).min(0.40);
+        let break_p = (0.05 + 0.12 * diff).min(0.35);
         let kind = if roll < moving_p {
             let dir = if self.rng.below(2) == 0 { 1.0 } else { -1.0 };
-            PlatformKind::Moving { vel: dir * MOVING_PLATFORM_SPEED }
+            PlatformKind::Moving { vel: dir * move_speed }
         } else if roll < moving_p + break_p {
             PlatformKind::Breakable { broken: false }
         } else {
@@ -447,22 +537,30 @@ impl Game {
 
         *slot = Platform { x, y, kind, has_spring, coin_y, active: true };
 
-        // враг: после 150 очков, редко, лимит одновременных на экране
+        // враг: после 150 очков; лимит и шанс растут линейно бесконечно
         if self.score > 150 {
-            let max_alive = if diff < 0.5 { 1 } else { 2 };
+            let max_alive = (1 + diff as usize).min(MAX_ENEMIES);
             let alive_now = self.enemies.iter().filter(|e| e.alive).count();
-            let enemy_p = 0.03 + 0.05 * diff;
+            let enemy_p = (0.03 + 0.04 * diff).min(0.15);
             if alive_now < max_alive && self.rng.next_f32() < enemy_p {
                 let range = self.rng.range_f32(6.0, 14.0);
                 let dir = if self.rng.below(2) == 0 { 1.0 } else { -1.0 };
+                // бронированные после 300 очков, шанс растет до 40%
+                let armor_p = if self.score > 300 {
+                    ((self.score - 300) as f32 / 3000.0).min(0.4)
+                } else {
+                    0.0
+                };
+                let hp = if self.rng.next_f32() < armor_p { 2 } else { 1 };
                 if let Some(e) = self.enemies.iter_mut().find(|e| !e.alive) {
                     *e = Enemy {
                         x: x + PLATFORM_W / 2.0,
                         y: y - 8.0,
                         origin_x: x + PLATFORM_W / 2.0,
                         range,
-                        vel: dir * ENEMY_SPEED,
+                        vel: dir * enemy_speed,
                         alive: true,
+                        hp,
                     };
                 }
             }
@@ -659,6 +757,7 @@ mod tests {
             range: 10.0,
             vel: 10.0,
             alive: true,
+            hp: 1,
         };
         g.player.x = SCREEN_W / 2.0;
         g.player.y = -30.0 - PLAYER_H - 6.0; // низ игрока чуть выше головы врага
@@ -680,6 +779,7 @@ mod tests {
             range: 10.0,
             vel: 10.0,
             alive: true,
+            hp: 1,
         };
         g.player.x = SCREEN_W / 2.0;
         g.player.y = -30.0 - 2.0; // сбоку, на уровне врага
@@ -703,6 +803,94 @@ mod tests {
             if g.score >= 145 {
                 break;
             }
+        }
+    }
+
+
+    #[test]
+    fn bullet_kills_enemy() {
+        let mut g = Game::new(1);
+        g.enemies[0] = Enemy {
+            x: SCREEN_W / 2.0,
+            y: g.player.y - 30.0,
+            origin_x: SCREEN_W / 2.0,
+            range: 0.0,
+            vel: 0.0,
+            alive: true,
+            hp: 1,
+        };
+        g.player.x = SCREEN_W / 2.0;
+        let coins0 = g.run_coins;
+        g.fire();
+        assert!(g.events & EV_SHOT != 0, "выстрел должен дать событие");
+        for _ in 0..30 {
+            g.step(Input::default(), DT);
+        }
+        assert!(!g.enemies[0].alive, "пуля должна убить обычного врага");
+        assert_eq!(g.run_coins, coins0 + 1, "убийство пулей = 1 монета");
+    }
+
+    #[test]
+    fn armored_enemy_takes_two_hits() {
+        let mut g = Game::new(1);
+        g.enemies[0] = Enemy {
+            x: SCREEN_W / 2.0,
+            y: g.player.y - 20.0,
+            origin_x: SCREEN_W / 2.0,
+            range: 0.0,
+            vel: 0.0,
+            alive: true,
+            hp: 2,
+        };
+        g.player.x = SCREEN_W / 2.0;
+        g.fire();
+        for _ in 0..25 {
+            g.step(Input::default(), DT);
+        }
+        assert!(g.enemies[0].alive, "бронированный переживает первую пулю");
+        assert_eq!(g.enemies[0].hp, 1);
+        // перезарядка и второй выстрел
+        g.fire_cd = 0.0;
+        g.fire();
+        for _ in 0..25 {
+            g.step(Input::default(), DT);
+        }
+        assert!(!g.enemies[0].alive, "вторая пуля добивает");
+    }
+
+    #[test]
+    fn fire_cooldown_blocks_spam() {
+        let mut g = Game::new(1);
+        g.fire();
+        g.step(Input::default(), DT);
+        let active_after_first = g.bullets.iter().filter(|b| b.active).count();
+        g.fire(); // кулдаун — не должно выстрелить
+        let active_after_second = g.bullets.iter().filter(|b| b.active).count();
+        assert_eq!(active_after_first, 1);
+        assert_eq!(active_after_second, 1, "кулдаун блокирует спам");
+    }
+
+    #[test]
+    fn difficulty_grows_unbounded() {
+        let mut g = Game::new(1);
+        g.score = 1500;
+        let g1 = g.gravity();
+        let j1 = g.jump_velocity();
+        g.score = 6000;
+        assert!(g.gravity() > g1, "гравитация растет после 1500");
+        assert!(g.jump_velocity() < j1, "прыжок растет после 1500");
+        assert!(g.difficulty() > 1.0, "сложность не ограничена единицей");
+        // высота прыжка всегда больше максимального зазора: физическая играбельность
+        for score in [0u32, 500, 1500, 5000, 15000, 50000] {
+            g.score = score;
+            let v = -g.jump_velocity();
+            let h = v * v / (2.0 * g.gravity());
+            let gap_max = 28.0 + 4.5 * g.difficulty();
+            assert!(
+                h > gap_max + 10.0,
+                "score={}: высота {} должна перекрывать зазор {} с запасом",
+                score, h, gap_max
+            );
         }
     }
 

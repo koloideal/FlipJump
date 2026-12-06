@@ -24,11 +24,11 @@ use core::sync::atomic::{AtomicU8, Ordering};
 use flipperzero_rt::{entry, manifest};
 use flipperzero_sys as sys;
 
-use flipjump_core::game::MAX_ENEMIES;
+use flipjump_core::game::{MAX_BULLETS, MAX_ENEMIES};
 use flipjump_core::game::MAX_PLATFORMS;
 use flipjump_core::{Game, Input, PlatformKind};
 
-manifest!(name = "FlipJump", stack_size = 4096);
+manifest!(name = "FlipJump", stack_size = 4096, has_icon = true, icon = "flipjump.icon");
 entry!(main);
 
 pub const SCENE_MENU: u8 = 0;
@@ -71,8 +71,11 @@ pub struct Snapshot {
     pub coins_total: u32,
     pub platforms: [(f32, f32, u8, bool, bool); MAX_PLATFORMS],
     pub platform_count: usize,
-    pub enemies: [(f32, f32); MAX_ENEMIES],
+    pub enemies: [(f32, f32, bool); MAX_ENEMIES],
     pub enemy_count: usize,
+    pub bullets: [(f32, f32); MAX_BULLETS],
+    pub bullet_count: usize,
+    pub shop_scroll: i32,
     // меню/магазин/настройки
     pub menu_cursor: u8,
     pub skin_owned: u8,
@@ -95,8 +98,11 @@ impl Snapshot {
         coins_total: 0,
         platforms: [(0.0, 0.0, 0, false, false); MAX_PLATFORMS],
         platform_count: 0,
-        enemies: [(0.0, 0.0); MAX_ENEMIES],
+        enemies: [(0.0, 0.0, false); MAX_ENEMIES],
         enemy_count: 0,
+        bullets: [(0.0, 0.0); MAX_BULLETS],
+        bullet_count: 0,
+        shop_scroll: 0,
         menu_cursor: 0,
         skin_owned: 1,
         skin_selected: 0,
@@ -195,6 +201,7 @@ fn main(_args: Option<&CStr>) -> i32 {
 
         let mut scene = SCENE_MENU;
         let mut menu_cursor: u8 = 0;
+        let mut shop_scroll: i32 = 0;
         let mut game = Game::new(next_seed());
         let mut new_record = false;
         let dt = 1.0f32 / 60.0;
@@ -234,6 +241,7 @@ fn main(_args: Option<&CStr>) -> i32 {
                                 }
                                 1 => {
                                     menu_cursor = 0;
+                                    shop_scroll = 0;
                                     scene = SCENE_SHOP;
                                 }
                                 _ => {
@@ -247,6 +255,9 @@ fn main(_args: Option<&CStr>) -> i32 {
                         }
                     }
                     SCENE_PLAYING => {
+                        if ok {
+                            game.fire();
+                        }
                         let input = Input { left: keys & 1 != 0, right: keys & 2 != 0 };
                         game.step(input, dt);
 
@@ -263,6 +274,12 @@ fn main(_args: Option<&CStr>) -> i32 {
                         }
                         if ev & flipjump_core::EV_STOMP != 0 {
                             sfx.beep(250.0, 50);
+                        }
+                        if ev & flipjump_core::EV_SHOT != 0 {
+                            sfx.beep(1600.0, 25);
+                        }
+                        if ev & flipjump_core::EV_KILL != 0 {
+                            sfx.beep(350.0, 70);
                         }
                         if ev & flipjump_core::EV_DEATH != 0 {
                             if data.vibro_on {
@@ -298,9 +315,16 @@ fn main(_args: Option<&CStr>) -> i32 {
                             menu_cursor -= 1;
                             sfx.beep(700.0, 20);
                         }
-                        if nav_down && menu_cursor < 4 {
+                        if nav_down && menu_cursor < draw::SKIN_COUNT - 1 {
                             menu_cursor += 1;
                             sfx.beep(700.0, 20);
+                        }
+                        // скролл следует за курсором
+                        if (menu_cursor as i32) < shop_scroll {
+                            shop_scroll = menu_cursor as i32;
+                        }
+                        if (menu_cursor as i32) >= shop_scroll + draw::SHOP_VISIBLE {
+                            shop_scroll = menu_cursor as i32 - draw::SHOP_VISIBLE + 1;
                         }
                         if ok {
                             let i = menu_cursor;
@@ -375,6 +399,7 @@ fn main(_args: Option<&CStr>) -> i32 {
                     vibro_on: data.vibro_on,
                     new_record,
                     menu_cursor,
+                    shop_scroll,
                     anim: beat,
                     ..Snapshot::EMPTY
                 };
@@ -397,11 +422,19 @@ fn main(_args: Option<&CStr>) -> i32 {
                 let mut ecount = 0;
                 for e in game.enemies.iter() {
                     if e.alive && ecount < MAX_ENEMIES {
-                        snap.enemies[ecount] = (e.x, e.y - game.camera_y);
+                        snap.enemies[ecount] = (e.x, e.y - game.camera_y, e.armored());
                         ecount += 1;
                     }
                 }
                 snap.enemy_count = ecount;
+                let mut bcount = 0;
+                for b in game.bullets.iter() {
+                    if b.active && bcount < MAX_BULLETS {
+                        snap.bullets[bcount] = (b.x, b.y - game.camera_y);
+                        bcount += 1;
+                    }
+                }
+                snap.bullet_count = bcount;
 
                 shared.snap = snap;
 

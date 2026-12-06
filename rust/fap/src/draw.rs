@@ -7,8 +7,14 @@ use flipperzero_sys as sys;
 
 use crate::{Snapshot, SCENE_GAME_OVER, SCENE_MENU, SCENE_PLAYING, SCENE_SHOP};
 
-pub const SKIN_NAMES: [&[u8]; 5] = [b"classic\0", b"ghost\0", b"robot\0", b"frog\0", b"king\0"];
-pub const SKIN_PRICES: [u32; 5] = [0, 50, 120, 200, 350];
+pub const SKIN_COUNT: u8 = 10;
+pub const SKIN_NAMES: [&[u8]; 10] = [
+    b"classic\0", b"ghost\0", b"robot\0", b"frog\0", b"king\0",
+    b"ninja\0", b"alien\0", b"cat\0", b"skull\0", b"ufo\0",
+];
+pub const SKIN_PRICES: [u32; 10] = [0, 50, 120, 200, 350, 500, 700, 1000, 1500, 2500];
+/// Видимых строк магазина на экране.
+pub const SHOP_VISIBLE: i32 = 5;
 
 const MENU_ITEMS: [&[u8]; 3] = [b"play\0", b"skins\0", b"settings\0"];
 
@@ -148,6 +154,61 @@ pub unsafe fn player(canvas: *mut sys::Canvas, px: i32, py: i32, skin: u8) {
                 sys::canvas_draw_disc(canvas, px + 7, py + 6, 1);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
             }
+            5 => {
+                // ninja: белая повязка с глазами и хвостами
+                sys::canvas_draw_box(canvas, px, py, 10, 10);
+                sys::canvas_set_color(canvas, sys::ColorWhite);
+                sys::canvas_draw_box(canvas, px, py + 2, 10, 3);
+                sys::canvas_set_color(canvas, sys::ColorBlack);
+                sys::canvas_draw_disc(canvas, px + 3, py + 3, 1);
+                sys::canvas_draw_disc(canvas, px + 7, py + 3, 1);
+                sys::canvas_draw_line(canvas, px + 9, py + 2, px + 12, py);
+                sys::canvas_draw_line(canvas, px + 9, py + 3, px + 12, py + 4);
+            }
+            6 => {
+                // alien: большая голова-диск, огромные глаза
+                sys::canvas_draw_disc(canvas, px + 5, py + 5, 5);
+                sys::canvas_set_color(canvas, sys::ColorWhite);
+                sys::canvas_draw_disc(canvas, px + 3, py + 4, 2);
+                sys::canvas_draw_disc(canvas, px + 7, py + 4, 2);
+                sys::canvas_set_color(canvas, sys::ColorBlack);
+                sys::canvas_draw_disc(canvas, px + 3, py + 4, 1);
+                sys::canvas_draw_disc(canvas, px + 7, py + 4, 1);
+            }
+            7 => {
+                // cat: уши, глаза, усы
+                sys::canvas_draw_box(canvas, px + 1, py + 2, 8, 8);
+                sys::canvas_draw_line(canvas, px + 1, py + 2, px + 1, py);
+                sys::canvas_draw_line(canvas, px + 1, py, px + 3, py + 2);
+                sys::canvas_draw_line(canvas, px + 8, py + 2, px + 8, py);
+                sys::canvas_draw_line(canvas, px + 8, py, px + 6, py + 2);
+                sys::canvas_set_color(canvas, sys::ColorWhite);
+                sys::canvas_draw_disc(canvas, px + 3, py + 5, 1);
+                sys::canvas_draw_disc(canvas, px + 7, py + 5, 1);
+                sys::canvas_set_color(canvas, sys::ColorBlack);
+                sys::canvas_draw_line(canvas, px - 1, py + 6, px + 1, py + 6);
+                sys::canvas_draw_line(canvas, px + 9, py + 6, px + 11, py + 6);
+            }
+            8 => {
+                // skull: контур, большие глазницы, зубы
+                sys::canvas_draw_frame(canvas, px, py, 10, 9);
+                sys::canvas_draw_box(canvas, px + 1, py + 2, 3, 3);
+                sys::canvas_draw_box(canvas, px + 6, py + 2, 3, 3);
+                sys::canvas_draw_line(canvas, px + 3, py + 7, px + 3, py + 8);
+                sys::canvas_draw_line(canvas, px + 5, py + 7, px + 5, py + 8);
+                sys::canvas_draw_line(canvas, px + 7, py + 7, px + 7, py + 8);
+            }
+            9 => {
+                // ufo: тарелка + купол + огоньки
+                sys::canvas_draw_box(canvas, px - 1, py + 5, 12, 3);
+                sys::canvas_draw_disc(canvas, px + 5, py + 4, 3);
+                sys::canvas_set_color(canvas, sys::ColorWhite);
+                sys::canvas_draw_disc(canvas, px + 5, py + 4, 1);
+                sys::canvas_draw_dot(canvas, px + 1, py + 6);
+                sys::canvas_draw_dot(canvas, px + 5, py + 6);
+                sys::canvas_draw_dot(canvas, px + 9, py + 6);
+                sys::canvas_set_color(canvas, sys::ColorBlack);
+            }
             _ => {
                 // classic
                 sys::canvas_draw_box(canvas, px, py, 10, 10);
@@ -160,8 +221,8 @@ pub unsafe fn player(canvas: *mut sys::Canvas, px: i32, py: i32, skin: u8) {
     }
 }
 
-/// Враг: мохнатый монстр с рогами. x,y = центр.
-pub unsafe fn enemy(canvas: *mut sys::Canvas, x: i32, y: i32) {
+/// Враг: мохнатый монстр с рогами. x,y = центр. Броня — лобовая пластина.
+pub unsafe fn enemy(canvas: *mut sys::Canvas, x: i32, y: i32, armored: bool) {
     unsafe {
         sys::canvas_draw_box(canvas, x - 6, y - 4, 12, 10);
         sys::canvas_draw_line(canvas, x - 6, y - 4, x - 8, y - 7);
@@ -173,6 +234,15 @@ pub unsafe fn enemy(canvas: *mut sys::Canvas, x: i32, y: i32) {
         sys::canvas_draw_box(canvas, x + 2, y - 2, 2, 2);
         sys::canvas_draw_line(canvas, x - 3, y + 3, x + 3, y + 3);
         sys::canvas_set_color(canvas, sys::ColorBlack);
+        if armored {
+            // лобовая пластина с заклепками поверх всего
+            sys::canvas_set_color(canvas, sys::ColorWhite);
+            sys::canvas_draw_box(canvas, x - 5, y - 3, 10, 4);
+            sys::canvas_set_color(canvas, sys::ColorBlack);
+            sys::canvas_draw_frame(canvas, x - 5, y - 3, 10, 4);
+            sys::canvas_draw_dot(canvas, x - 3, y - 1);
+            sys::canvas_draw_dot(canvas, x + 3, y - 1);
+        }
     }
 }
 
@@ -264,9 +334,17 @@ unsafe fn draw_game(canvas: *mut sys::Canvas, snap: &Snapshot) {
         }
 
         for i in 0..snap.enemy_count {
-            let (x, y) = snap.enemies[i];
+            let (x, y, armored) = snap.enemies[i];
             if y > -16.0 && y < 144.0 {
-                enemy(canvas, x as i32, y as i32);
+                enemy(canvas, x as i32, y as i32, armored);
+            }
+        }
+
+        // пули — короткие вертикальные штрихи
+        for i in 0..snap.bullet_count {
+            let (x, y) = snap.bullets[i];
+            if y > -4.0 && y < 132.0 {
+                sys::canvas_draw_box(canvas, x as i32, y as i32 - 3, 2, 4);
             }
         }
 
@@ -326,8 +404,18 @@ unsafe fn draw_shop(canvas: *mut sys::Canvas, snap: &Snapshot) {
         coin_count_centered(canvas, snap.coins_total, 28);
 
         let mut buf = [0u8; 12];
-        for i in 0..5u8 {
-            let top = 36 + i as i32 * 18;
+        if snap.shop_scroll > 0 {
+            sys::canvas_draw_str(canvas, 56, 24, c"^".as_ptr());
+        }
+        if snap.shop_scroll + SHOP_VISIBLE < SKIN_COUNT as i32 {
+            sys::canvas_draw_str(canvas, 56, 126, c"v".as_ptr());
+        }
+        for vi in 0..SHOP_VISIBLE {
+            let i = (snap.shop_scroll + vi) as u8;
+            if i >= SKIN_COUNT {
+                break;
+            }
+            let top = 36 + vi * 18;
             let base = top + 12;
             let selected = snap.menu_cursor == i;
 
@@ -349,10 +437,7 @@ unsafe fn draw_shop(canvas: *mut sys::Canvas, snap: &Snapshot) {
                 right_aligned(canvas, c"have".as_ptr(), base, 60);
             } else {
                 crate::fmt_u32(SKIN_PRICES[i as usize], &mut buf);
-                let pptr = buf.as_ptr() as *const core::ffi::c_char;
-                let nw = cw(canvas, pptr);
-                right_aligned(canvas, pptr, base, 60);
-                coin(canvas, 60 - nw - 5, base - 3);
+                right_aligned(canvas, buf.as_ptr() as *const core::ffi::c_char, base, 60);
             }
         }
     }
