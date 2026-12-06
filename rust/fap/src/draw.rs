@@ -330,29 +330,30 @@ unsafe fn draw_menu(canvas: *mut sys::Canvas, snap: &Snapshot) {
         sys::canvas_set_font(canvas, sys::FontSecondary);
         coin_count_centered(canvas, snap.coins_total, 32);
 
-        // ---- правая часть: минимализм — плитки бегут вниз, джампер
-        // прыгает вертикально на месте (иллюзия подъема) ----
-        let drift = (snap.anim as i32 / 2) % 32; // цикл 32px
-        for k in 0..4i32 {
-            let py = 34 + k * 32 + drift;
-            if py < 38 || py > 118 {
+        // ---- правая часть: как в игре. Плитки реального размера 20x4
+        // ползут вниз 1px/кадр, джампер приземляется ТОЧНО на плитку:
+        // цикл прыжка 48 кадров = шаг плиток 48px, в момент касания
+        // одна из плиток всегда на уровне ног (y=78) ----
+        let scroll = snap.anim as i32;
+        for k in 0..3i32 {
+            let py = 30 + ((k * 48 + scroll) % 144);
+            if py < 34 || py > 116 {
                 continue;
             }
-            // легкое чередование позиции плиток
-            let pxx = if k % 2 == 0 { 48 } else { 52 };
-            cbox(canvas, pxx, py, 10, 3);
+            cbox(canvas, 43, py, 20, 4);
         }
-        // джампер: вертикальный прыжок на месте, цикл ~1 сек
-        let phase = (snap.anim & 0x3F) as i32; // 0..63
-        let bounce = ((phase - 32) * (phase - 32) / 80).min(12);
-        player(canvas, 50, 88 - bounce, snap.skin_selected);
+        // вертикальный прыжок: парабола с апогеем 20px, касание каждые 48 кадров
+        let p = (scroll % 48) as i32;
+        let h = (20 * p * (48 - p)) / 576; // 0..20
+        player(canvas, 48, 68 - h, snap.skin_selected);
 
         // ---- пункты меню: левая колонка с иконками ----
         for (i, item) in MENU_ITEMS.iter().enumerate() {
             let y = 72 + (i as i32) * 14;
             let ptr = item.as_ptr() as *const core::ffi::c_char;
             if snap.menu_cursor as usize == i {
-                cframe(canvas, 0, y - 8, 40, 13);
+                let fw = 13 + cw(canvas, ptr) + 4;
+                cframe(canvas, 0, y - 8, fw, 13);
             }
             // иконка 8x8 примерно в x4..12
             let iy = y - 7;

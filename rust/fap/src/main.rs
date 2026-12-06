@@ -85,7 +85,7 @@ pub struct Snapshot {
     pub vibro_on: bool,
     pub new_record: bool,
     /// счетчик кадров для анимаций
-    pub anim: u8,
+    pub anim: u32,
 }
 
 impl Snapshot {
@@ -212,7 +212,7 @@ fn main(_args: Option<&CStr>) -> i32 {
         let mut game = Game::new(next_seed());
         let mut new_record = false;
         let dt = 1.0f32 / 60.0;
-        let mut beat: u8 = 0;
+        let mut beat: u32 = 0;
 
         {
             let gui = sys::furi_record_open(c"gui".as_ptr()) as *mut sys::Gui;
@@ -491,7 +491,7 @@ fn main(_args: Option<&CStr>) -> i32 {
                 sfx.enabled = data.sound_on;
                 sfx.tick();
 
-                let interval = if scene == SCENE_PLAYING { 2 } else { 4 };
+                let interval = 2;
                 if beat % interval == 0 {
                     sys::view_port_update(view_port);
                 }
