@@ -330,11 +330,10 @@ unsafe fn draw_menu(canvas: *mut sys::Canvas, snap: &Snapshot) {
         sys::canvas_set_font(canvas, sys::FontSecondary);
         coin_count_centered(canvas, snap.coins_total, 32);
 
-        // прыгающий талисман в выбранном скине: нижняя точка y=52,
-        // верхняя y=42 — не достает до строки монеток (y32)
-        let phase = (snap.anim & 0x3F) as i32; // 0..63
-        let bounce = ((phase - 32) * (phase - 32) / 102).min(10); // парабола 0..10
-        player(canvas, 27, 52 - bounce, snap.skin_selected);
+        // прыгающий талисман: медленный цикл ~2 сек, амплитуда 16
+        let phase = (snap.anim & 0x7F) as i32; // 0..127
+        let bounce = ((phase - 64) * (phase - 64) / 256).min(16); // парабола 0..16
+        player(canvas, 27, 54 - bounce, snap.skin_selected);
 
         // пункты меню по центру, курсор слева от текста
         for (i, item) in MENU_ITEMS.iter().enumerate() {
@@ -347,7 +346,7 @@ unsafe fn draw_menu(canvas: *mut sys::Canvas, snap: &Snapshot) {
             sys::canvas_draw_str(canvas, x, y, ptr);
         }
 
-        centered(canvas, c"powered by kolo".as_ptr(), 122);
+        centered(canvas, c"made by kolo".as_ptr(), 122);
     }
 }
 
@@ -461,10 +460,10 @@ unsafe fn draw_pause(canvas: *mut sys::Canvas, snap: &Snapshot) {
         // счет текущего забега
         let mut buf = [0u8; 12];
         crate::fmt_u32(snap.score, &mut buf);
-        centered(canvas, buf.as_ptr() as *const core::ffi::c_char, 40);
+        centered(canvas, buf.as_ptr() as *const core::ffi::c_char, 50);
 
         for (i, item) in PAUSE_ITEMS.iter().enumerate() {
-            let y = 58 + (i as i32) * 14;
+            let y = 66 + (i as i32) * 14;
             let ptr = item.as_ptr() as *const core::ffi::c_char;
             let x = (W - cw(canvas, ptr)) / 2;
             if snap.menu_cursor as usize == i {
@@ -485,18 +484,22 @@ unsafe fn draw_shop(canvas: *mut sys::Canvas, snap: &Snapshot) {
         coin_count_centered(canvas, snap.coins_total, 28);
 
         let mut buf = [0u8; 12];
+        // верхняя — чуть выше первой строки (top=34)
         if snap.shop_scroll > 0 {
-            sys::canvas_draw_str(canvas, 56, 24, c"^".as_ptr());
+            cline(canvas, 56, 31, 58, 28);
+            cline(canvas, 58, 28, 60, 31);
         }
+        // нижняя — чуть ниже последней видимой строки (низ ~122)
         if snap.shop_scroll + SHOP_VISIBLE < SKIN_COUNT as i32 {
-            sys::canvas_draw_str(canvas, 56, 126, c"v".as_ptr());
+            cline(canvas, 56, 124, 58, 127);
+            cline(canvas, 58, 127, 60, 124);
         }
         for vi in 0..SHOP_VISIBLE {
             let i = (snap.shop_scroll + vi) as u8;
             if i >= SKIN_COUNT {
                 break;
             }
-            let top = 36 + vi * 18;
+            let top = 34 + vi * 18;
             let base = top + 12;
             let selected = snap.menu_cursor == i;
 
@@ -539,8 +542,11 @@ unsafe fn draw_settings(canvas: *mut sys::Canvas, snap: &Snapshot) {
                 sys::canvas_draw_str(canvas, 6, y, c">".as_ptr());
             }
             sys::canvas_draw_str(canvas, 14, y, nptr);
-            let st = if *on { c"[ON]" } else { c"[OFF]" };
-            right_aligned(canvas, st.as_ptr(), y, 60);
+            // чекбокс: рамка + заливка если вкл
+            cframe(canvas, 51, y - 7, 9, 9);
+            if *on {
+                cbox(canvas, 53, y - 5, 5, 5);
+            }
         }
 
         centered(canvas, c"ok - toggle".as_ptr(), 108);
