@@ -14,6 +14,8 @@ cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 # .fap: rust/target/thumbv7em-none-eabihf/release/flipjump
 
 # C-версия: cd c && ufbt  (готовый dist/flipjump_c.fap)
+# ufbt должен быть на Momentum SDK (API 87.1 = прошивка устройства), иначе алерт APP>FW:
+#   ufbt update --index-url=https://up.momentum-fw.dev/firmware/directory.json
 # host-тесты C-ядра: cd c/hosttest && gcc -O2 -o test_core test_core.c ../core/game.c -lm && ./test_core
 # деплой (нужен venv с pyserial+colorlog, ufbt-скрипты в ~/.ufbt/current/scripts):
 fuser -k /dev/ttyACM0 2>/dev/null; sleep 1

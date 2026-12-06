@@ -14,6 +14,7 @@ jobs:
         uses: flipperdevices/flipperzero-ufbt-action@v0.1
         with:
           app-dir: c
+          sdk-index-url: https://up.momentum-fw.dev/firmware/directory.json
       - name: Run C core host tests
         run: |
           cd c/hosttest
