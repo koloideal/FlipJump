@@ -1,6 +1,6 @@
 App(
-    appid="flipjump_c",
-    name="FlipJumpC",
+    appid="flipjump",
+    name="FlipJump",
     apptype=FlipperAppType.EXTERNAL,
     entry_point="flipjump_app",
     stack_size=4 * 1024,
