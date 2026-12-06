@@ -12,6 +12,7 @@ description: |
   builds the C one.
 changelog: "@changelog.md"
 screenshots:
-  - screenshots/menu.png
-  - screenshots/game.png
-  - screenshots/shop.png
+  - assets/menu.png
+  - assets/game.png
+  - assets/skins.png
+  - assets/settings.png
