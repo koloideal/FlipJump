@@ -164,7 +164,7 @@ unsafe fn stats_centered(canvas: *mut sys::Canvas, high: u32, coins: u32, y: i32
         x += hw + 4;
         cline(canvas, x, y - 6, x, y);
         x += 5;
-        coin(canvas, x + 3, y - 3);
+        coin(canvas, x + 3, y - 4);
         sys::canvas_draw_str(canvas, x + 8, y, cp);
     }
 }
@@ -179,7 +179,7 @@ unsafe fn coin_count_centered(canvas: *mut sys::Canvas, value: u32, y: i32) {
         // группа: иконка(6) + зазор(2) + число
         let total = 6 + 2 + nw;
         let x0 = (W - total) / 2;
-        coin(canvas, x0 + 3, y - 3);
+        coin(canvas, x0 + 3, y - 4);
         sys::canvas_draw_str(canvas, x0 + 8, y, ptr);
     }
 }
@@ -490,38 +490,45 @@ unsafe fn draw_game(canvas: *mut sys::Canvas, snap: &Snapshot) {
         let ptr = buf.as_ptr() as *const core::ffi::c_char;
         let nw = cw(canvas, ptr);
         right_aligned(canvas, ptr, 9, 62);
-        coin(canvas, 62 - nw - 5, 5);
+        coin(canvas, 62 - nw - 5, 4);
+    }
+}
+
+/// Центрированная группа "label: N" одной строкой.
+unsafe fn labeled_num_centered(canvas: *mut sys::Canvas, label: *const core::ffi::c_char, num: u32, y: i32) {
+    unsafe {
+        let mut buf = [0u8; 12];
+        crate::fmt_u32(num, &mut buf);
+        let np = buf.as_ptr() as *const core::ffi::c_char;
+        let lw = cw(canvas, label);
+        let nw = cw(canvas, np);
+        let x0 = (W - lw - nw) / 2;
+        sys::canvas_draw_str(canvas, x0, y, label);
+        sys::canvas_draw_str(canvas, x0 + lw, y, np);
     }
 }
 
 // ---------- game over ----------
-// бюджет: баннер y8..20, счет y38, best y54, монеты y70, рекорд y88, хинты y108/120
+// бюджет: баннер y8..20, score y40, coins y58, рекорд y74, best y96, хинты y110/121
 unsafe fn draw_game_over(canvas: *mut sys::Canvas, snap: &Snapshot) {
     unsafe {
         banner(canvas, c"game over".as_ptr(), 8);
 
         sys::canvas_set_font(canvas, sys::FontPrimary);
-        let mut buf = [0u8; 12];
-        crate::fmt_u32(snap.score, &mut buf);
-        centered(canvas, buf.as_ptr() as *const core::ffi::c_char, 38);
+        labeled_num_centered(canvas, c"score: ".as_ptr(), snap.score, 40);
 
         sys::canvas_set_font(canvas, sys::FontSecondary);
-        crate::fmt_u32(snap.high_score, &mut buf);
-        // "best: N" как единая центрированная группа
-        let nptr = buf.as_ptr() as *const core::ffi::c_char;
-        let bw = cw(canvas, c"best: ".as_ptr()) + cw(canvas, nptr);
-        let x0 = (W - bw) / 2;
-        sys::canvas_draw_str(canvas, x0, 54, c"best: ".as_ptr());
-        sys::canvas_draw_str(canvas, x0 + cw(canvas, c"best: ".as_ptr()), 54, nptr);
-
-        coin_count_centered(canvas, snap.run_coins, 70);
+        labeled_num_centered(canvas, c"coins: ".as_ptr(), snap.run_coins, 58);
 
         if snap.new_record && (snap.anim & 0x10) != 0 {
-            centered(canvas, c"NEW RECORD!".as_ptr(), 88);
+            centered(canvas, c"NEW RECORD!".as_ptr(), 74);
         }
 
-        centered(canvas, c"ok - retry".as_ptr(), 108);
-        centered(canvas, c"back - menu".as_ptr(), 120);
+        // лучший результат внизу, над строкой retry
+        labeled_num_centered(canvas, c"best: ".as_ptr(), snap.high_score, 96);
+
+        centered(canvas, c"ok - retry".as_ptr(), 110);
+        centered(canvas, c"back - menu".as_ptr(), 121);
     }
 }
 

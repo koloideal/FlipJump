@@ -26,6 +26,19 @@ const SPRING_SLOPE: f32 = 56.0;
 
 pub const HORIZONTAL_SPEED: f32 = 55.0;
 
+/// sqrt для no_std без libm: Ньютон-Рафсон, 12 итераций хватает
+/// на весь наш диапазон (до ~250000).
+fn sqrt32(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let mut y = x;
+    for _ in 0..12 {
+        y = (y + x / y) * 0.5;
+    }
+    y
+}
+
 /// Пули.
 pub const MAX_BULLETS: usize = 4;
 pub const BULLET_SPEED: f32 = 300.0;
@@ -146,6 +159,8 @@ pub struct Game {
     fire_cd: f32,
     rng: Xorshift32,
     gen_top_y: f32,
+    /// Центр последней заспауненной платформы — якорь цепочки достижимости.
+    gen_last_cx: f32,
     start_y: f32,
     min_player_y: f32,
 }
@@ -179,6 +194,7 @@ impl Game {
             events: 0,
             rng,
             gen_top_y: 0.0,
+            gen_last_cx: SCREEN_W / 2.0,
             start_y,
             min_player_y: start_y,
         };
@@ -508,10 +524,30 @@ impl Game {
         let Some(slot) = slot else { return false };
 
 
-        // зазоры растут линейно, но медленнее высоты прыжка — всегда достижимы
-        let gap = self.rng.range_f32(20.0 + 2.0 * diff, 28.0 + 4.5 * diff);
+        // зазоры растут линейно, но медленнее высоты прыжка — всегда достижимы;
+        // в начале разреженные, чтобы экран не был забит платформами
+        let gap = self.rng.range_f32(26.0 + 2.0 * diff, 34.0 + 4.5 * diff);
         let y = self.gen_top_y - gap;
-        let x = self.rng.range_f32(0.0, SCREEN_W - PLATFORM_W);
+
+        // горизонтальная достижимость по построению: смещение от предыдущей
+        // платформы не больше дистанции, которую игрок реально покрывает
+        // за один прыжок на эту высоту, с запасом ~45% на неидеальную игру.
+        // Без этого на высокой сложности (гравитация растет, время полета
+        // падает) платформа на дальней стороне экрана становится недостижимой.
+        let v = JUMP_BASE + JUMP_SLOPE * diff;
+        let grav = GRAVITY_BASE + GRAVITY_SLOPE * diff;
+        let disc = (v * v - 2.0 * grav * gap).max(0.0);
+        let t_air = (v + sqrt32(disc)) / grav;
+        let dx_max = (HORIZONTAL_SPEED * t_air * 0.55).min(28.0);
+        let dx = self.rng.range_f32(-dx_max, dx_max);
+        let mut cx = self.gen_last_cx + dx;
+        if cx < 0.0 {
+            cx += SCREEN_W;
+        } else if cx >= SCREEN_W {
+            cx -= SCREEN_W;
+        }
+        cx = cx.clamp(PLATFORM_W / 2.0, SCREEN_W - PLATFORM_W / 2.0);
+        let x = cx - PLATFORM_W / 2.0;
 
         let roll = self.rng.next_f32();
         let moving_p = (0.05 + 0.15 * diff).min(0.40);
@@ -536,6 +572,7 @@ impl Game {
         };
 
         *slot = Platform { x, y, kind, has_spring, coin_y, active: true };
+        self.gen_last_cx = x + PLATFORM_W / 2.0;
 
         // враг: после 150 очков; лимит и шанс растут линейно бесконечно
         if self.score > 150 {
