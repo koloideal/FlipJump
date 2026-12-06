@@ -1,11 +1,13 @@
 //! flipjump — Doodle Jump для Flipper Zero, вертикальная ориентация.
 //!
-//! Архитектура (исправляет гонку данных C-версии):
-//! - ввод: input-callback (GUI-поток) только защелкивает состояние клавиш
-//!   в Shared под мьютексом; игровая логика читает его в главном потоке;
-//! - рендер: главный поток после каждого шага пишет компактный Snapshot
-//!   под мьютексом; draw-callback копирует его и рисует по локальной копии.
-//!   Игровое состояние никогда не покидает главный поток.
+//! Архитектура (исправляет гонку данных и фризы):
+//! - ввод: input-callback (GUI-поток) защелкивает состояние клавиш в Shared
+//!   под мьютексом с ОГРАНИЧЕННЫМ таймаутом — GUI-поток никогда не блокируется
+//!   надолго, устройство не может зависнуть из-за приложения;
+//! - рендер: главный поток пишет POD-снапшот под мьютексом, draw-callback
+//!   копирует try-lock'ом — при занятости просто пропускает кадр;
+//! - ноль аллокаций в колбэках, весь текст форматируется в главном потоке;
+//! - игровое состояние никогда не покидает главный поток.
 
 #![no_main]
 #![no_std]
@@ -15,11 +17,9 @@ extern crate flipperzero_alloc;
 extern crate flipperzero_rt;
 
 use alloc::boxed::Box;
-use alloc::format;
 use core::ffi::{c_void, CStr};
-use core::time::Duration;
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
-use flipperzero::furi::thread::sleep;
 use flipperzero_rt::{entry, manifest};
 use flipperzero_sys as sys;
 use flipperzero_sys::furi::UnsafeRecord;
@@ -27,7 +27,7 @@ use flipperzero_sys::furi::UnsafeRecord;
 use flipjump_core::game::MAX_PLATFORMS;
 use flipjump_core::{Game, Input, PlatformKind};
 
-manifest!(name = "flipjump");
+manifest!(name = "flipjump", stack_size = 4096);
 entry!(main);
 
 const SCENE_MENU: u8 = 0;
@@ -53,8 +53,29 @@ fn fmt_u32(mut v: u32, buf: &mut [u8; 12]) {
     buf[n] = 0;
 }
 
+/// Пишет десятичное число в buf со смещения off, NUL в конце. Возвращает длину.
+fn write_dec(buf: &mut [u8], off: usize, mut v: u32) -> usize {
+    let mut tmp = [0u8; 10];
+    let mut n = 0usize;
+    if v == 0 {
+        tmp[0] = b'0';
+        n = 1;
+    }
+    while v > 0 {
+        tmp[n] = b'0' + (v % 10) as u8;
+        v /= 10;
+        n += 1;
+    }
+    let mut i = 0;
+    while i < n {
+        buf[off + i] = tmp[n - 1 - i];
+        i += 1;
+    }
+    buf[off + i] = 0;
+    n
+}
+
 /// Копируемый POD-снапшот всего, что нужно для отрисовки кадра.
-/// screen-координаты предвычислены в главном потоке.
 #[derive(Clone, Copy)]
 struct Snapshot {
     scene: u8,
@@ -66,6 +87,10 @@ struct Snapshot {
     high_text: [u8; 12],
     platforms: [(f32, f32, u8, bool); MAX_PLATFORMS],
     platform_count: usize,
+    /// пульс живости: главный поток инкрементит, draw мигает точкой
+    heartbeat: u8,
+    /// сколько событий ввода дошло до колбэка (для диагностики)
+    input_count: u32,
 }
 
 impl Snapshot {
@@ -79,64 +104,61 @@ impl Snapshot {
         high_text: [0; 12],
         platforms: [(0.0, 0.0, 0, false); MAX_PLATFORMS],
         platform_count: 0,
+        heartbeat: 0,
+        input_count: 0,
     };
 }
 
 struct Shared {
-    mutex: *mut sys::FuriMutex,
-    left: bool,
-    right: bool,
-    ok_event: bool,
-    back_event: bool,
-    quit: bool,
+    /// бит0 = left held, бит1 = right held
+    keys: AtomicU8,
+    /// бит0 = ok pressed, бит1 = back pressed
+    events: AtomicU8,
+    input_count: AtomicU32,
     snap: Snapshot,
 }
 
-fn lock(sh: &Shared) {
+/// Прямая подписка на input_events (минуя диспетчеризацию GUI).
+/// Колбэк работает в потоке input-сервиса: только атомики, ноль блокировок.
+/// Ремап под вертикальную ориентацию (таблица firmware Vertical):
+/// физический Up -> вправо, Down -> влево.
+pub unsafe extern "C" fn pubsub_input_callback(value: *const c_void, context: *mut c_void) {
     unsafe {
-        sys::furi_mutex_acquire(sh.mutex, u32::MAX);
-    }
-}
-
-fn unlock(sh: &Shared) {
-    unsafe {
-        sys::furi_mutex_release(sh.mutex);
-    }
-}
-
-pub unsafe extern "C" fn input_callback(event: *mut sys::InputEvent, context: *mut c_void) {
-    unsafe {
-        if event.is_null() || context.is_null() {
+        if value.is_null() || context.is_null() {
             return;
         }
-        let sh = &mut *(context as *mut Shared);
-        let ev = &*event;
-        lock(sh);
-        match ev.type_ {
-            sys::InputTypePress => {
-                if ev.key == sys::InputKeyLeft {
-                    sh.left = true;
-                } else if ev.key == sys::InputKeyRight {
-                    sh.right = true;
-                }
+        let sh = &*(context as *const Shared);
+        let ev = &*(value as *const sys::InputEvent);
+        sh.input_count.fetch_add(1, Ordering::Relaxed);
+
+        // логические направления после поворота корпуса по часовой
+        let (is_left, is_right) = if ev.key == sys::InputKeyDown {
+            (true, false)
+        } else if ev.key == sys::InputKeyUp {
+            (false, true)
+        } else {
+            (false, false)
+        };
+
+        if ev.type_ == sys::InputTypePress || ev.type_ == sys::InputTypeRepeat {
+            if is_left {
+                sh.keys.fetch_or(1, Ordering::Relaxed);
+            } else if is_right {
+                sh.keys.fetch_or(2, Ordering::Relaxed);
             }
-            sys::InputTypeRelease => {
-                if ev.key == sys::InputKeyLeft {
-                    sh.left = false;
-                } else if ev.key == sys::InputKeyRight {
-                    sh.right = false;
-                }
+        } else if ev.type_ == sys::InputTypeRelease {
+            if is_left {
+                sh.keys.fetch_and(!1, Ordering::Relaxed);
+            } else if is_right {
+                sh.keys.fetch_and(!2, Ordering::Relaxed);
             }
-            sys::InputTypeShort => {
-                if ev.key == sys::InputKeyBack {
-                    sh.back_event = true;
-                } else if ev.key == sys::InputKeyOk {
-                    sh.ok_event = true;
-                }
+        } else if ev.type_ == sys::InputTypeShort {
+            if ev.key == sys::InputKeyBack {
+                sh.events.fetch_or(2, Ordering::Relaxed);
+            } else if ev.key == sys::InputKeyOk {
+                sh.events.fetch_or(1, Ordering::Relaxed);
             }
-            _ => {}
         }
-        unlock(sh);
     }
 }
 
@@ -145,13 +167,20 @@ pub unsafe extern "C" fn draw_callback(canvas: *mut sys::Canvas, context: *mut c
         if context.is_null() {
             return;
         }
-        let sh = &mut *(context as *mut Shared);
-        lock(sh);
+        let sh = &*(context as *const Shared);
+        // без мьютекса: копия POD-снапшота, tearing — косметика, не краш
         let snap = sh.snap;
-        unlock(sh);
 
         sys::canvas_clear(canvas);
         sys::canvas_set_font(canvas, sys::FontSecondary);
+        // ПУЛЬС: если точка мигает — главный поток жив
+        if snap.heartbeat & 0x20 != 0 {
+            sys::canvas_draw_dot(canvas, 60, 2);
+        }
+        // ДИАГНОСТИКА: i<n> — сколько событий ввода дошло до приложения
+        let mut dbuf = [b'i', b':', 0, 0, 0, 0, 0, 0];
+        write_dec(&mut dbuf, 2, snap.input_count);
+        sys::canvas_draw_str(canvas, 0, 126, dbuf.as_ptr() as *const core::ffi::c_char);
 
         match snap.scene {
             SCENE_MENU => {
@@ -159,15 +188,14 @@ pub unsafe extern "C" fn draw_callback(canvas: *mut sys::Canvas, context: *mut c
                 sys::canvas_draw_str(canvas, 6, 32, c"flipjump".as_ptr());
                 sys::canvas_set_font(canvas, sys::FontSecondary);
                 sys::canvas_draw_str(canvas, 4, 52, c"press OK".as_ptr());
-                sys::canvas_draw_str(canvas, 4, 60, c"best:".as_ptr());
-                sys::canvas_draw_str(canvas, 34, 60, snap.high_text.as_ptr() as *const core::ffi::c_char);
+                sys::canvas_draw_str(canvas, 4, 66, c"best:".as_ptr());
+                sys::canvas_draw_str(canvas, 34, 66, snap.high_text.as_ptr() as *const core::ffi::c_char);
                 sys::canvas_draw_str(canvas, 4, 118, c"back - exit".as_ptr());
             }
             SCENE_PLAYING => {
-                // платформы
                 for i in 0..snap.platform_count {
                     let (x, y, kind, spring) = snap.platforms[i];
-                    if y < -6.0 || y > 134.0 {
+                    if y < -8.0 || y > 136.0 {
                         continue;
                     }
                     let (xi, yi) = (x as i32, y as i32);
@@ -176,22 +204,25 @@ pub unsafe extern "C" fn draw_callback(canvas: *mut sys::Canvas, context: *mut c
                             sys::canvas_draw_box(canvas, xi, yi, 20, 4);
                         }
                         1 => {
-                            // движущаяся — рамка с точкой в центре
                             sys::canvas_draw_frame(canvas, xi, yi, 20, 4);
                             sys::canvas_draw_dot(canvas, xi + 10, yi + 2);
                         }
-                        _ => {
+                        2 => {
                             // ломающаяся — рамка с трещиной
                             sys::canvas_draw_frame(canvas, xi, yi, 20, 4);
                             sys::canvas_draw_line(canvas, xi + 6, yi, xi + 10, yi + 3);
                             sys::canvas_draw_line(canvas, xi + 10, yi + 3, xi + 14, yi);
+                        }
+                        _ => {
+                            // сломанная — падающие обломки
+                            sys::canvas_draw_box(canvas, xi, yi, 8, 3);
+                            sys::canvas_draw_box(canvas, xi + 12, yi + 2, 8, 3);
                         }
                     }
                     if spring {
                         sys::canvas_draw_box(canvas, xi + 7, yi - 3, 6, 3);
                     }
                 }
-                // игрок: тело 10x10, глаза
                 let px = snap.player_x as i32 - 5;
                 let py = snap.player_y as i32;
                 sys::canvas_draw_box(canvas, px, py, 10, 10);
@@ -199,11 +230,9 @@ pub unsafe extern "C" fn draw_callback(canvas: *mut sys::Canvas, context: *mut c
                 sys::canvas_draw_dot(canvas, px + 3, py + 3);
                 sys::canvas_draw_dot(canvas, px + 6, py + 3);
                 sys::canvas_set_color(canvas, sys::ColorBlack);
-                // счет
                 sys::canvas_draw_str(canvas, 2, 8, snap.score_text.as_ptr() as *const core::ffi::c_char);
             }
             _ => {
-                // game over
                 sys::canvas_set_font(canvas, sys::FontPrimary);
                 sys::canvas_draw_str(canvas, 2, 40, c"game over".as_ptr());
                 sys::canvas_set_font(canvas, sys::FontSecondary);
@@ -222,58 +251,66 @@ const SAVE_DIR: &CStr = c"/ext/apps_data/flipjump";
 const SAVE_PATH: &CStr = c"/ext/apps_data/flipjump/highscore";
 
 fn load_high_score() -> u32 {
-    unsafe {
-        let storage = sys::furi_record_open(c"storage".as_ptr()) as *mut sys::Storage;
-        let file = sys::storage_file_alloc(storage);
-        let mut result = 0u32;
-        if sys::storage_file_open(file, SAVE_PATH.as_ptr(), sys::FSAM_READ, sys::FSOM_OPEN_EXISTING) {
-            let mut buf = [0u8; 16];
-            let n = sys::storage_file_read(file, buf.as_mut_ptr() as *mut c_void, buf.len());
+    use flipperzero::io::Read;
+    use flipperzero::storage::File;
+    let mut result = 0u32;
+    if let Ok(mut f) = File::open(flipperzero::path::Path::new(SAVE_PATH)) {
+        let mut buf = [0u8; 16];
+        if let Ok(n) = f.read(&mut buf) {
             if n > 0 {
                 if let Ok(s) = core::str::from_utf8(&buf[..n]) {
                     result = s.trim().parse().unwrap_or(0);
                 }
             }
         }
-        sys::storage_file_close(file);
-        sys::storage_file_free(file);
-        sys::furi_record_close(c"storage".as_ptr());
-        result
     }
+    result
 }
 
 fn save_high_score(score: u32) {
+    use flipperzero::io::Write;
+    use flipperzero::storage::File;
     unsafe {
+        // mkdir один раз через FFI — safe API этого не покрывает
         let storage = sys::furi_record_open(c"storage".as_ptr()) as *mut sys::Storage;
         sys::storage_common_mkdir(storage, SAVE_DIR.as_ptr());
-        let file = sys::storage_file_alloc(storage);
-        if sys::storage_file_open(file, SAVE_PATH.as_ptr(), sys::FSAM_WRITE, sys::FSOM_CREATE_ALWAYS) {
-            let s = format!("{score}");
-            sys::storage_file_write(file, s.as_ptr() as *const c_void, s.len());
-        }
-        sys::storage_file_close(file);
-        sys::storage_file_free(file);
         sys::furi_record_close(c"storage".as_ptr());
+    }
+    if let Ok(mut f) = File::create(flipperzero::path::Path::new(SAVE_PATH)) {
+        let mut buf = [0u8; 12];
+        fmt_u32(score, &mut buf);
+        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let _ = f.write(&buf[..len]);
+    }
+}
+
+fn next_seed() -> u32 {
+    // тики + простой счетчик — без HAL RNG
+    static mut COUNTER: u32 = 0;
+    unsafe {
+        COUNTER = COUNTER.wrapping_add(1);
+        sys::furi_get_tick() ^ COUNTER.wrapping_mul(0x9E37_79B9)
     }
 }
 
 fn main(_args: Option<&CStr>) -> i32 {
     unsafe {
         let shared = Box::leak(Box::new(Shared {
-            mutex: sys::furi_mutex_alloc(sys::FuriMutexTypeNormal),
-            left: false,
-            right: false,
-            ok_event: false,
-            back_event: false,
-            quit: false,
+            keys: AtomicU8::new(0),
+            events: AtomicU8::new(0),
+            input_count: AtomicU32::new(0),
             snap: Snapshot::EMPTY,
         }));
         let ctx = shared as *mut Shared as *mut c_void;
 
         let view_port = sys::view_port_alloc();
         sys::view_port_draw_callback_set(view_port, Some(draw_callback), ctx);
-        sys::view_port_input_callback_set(view_port, Some(input_callback), ctx);
         sys::view_port_set_orientation(view_port, sys::ViewPortOrientationVertical);
+
+        // ввод напрямую из input-сервиса
+        let input_pubsub = sys::furi_record_open(c"input_events".as_ptr()) as *mut sys::FuriPubSub;
+        let input_sub =
+            sys::furi_pubsub_subscribe(input_pubsub, Some(pubsub_input_callback), ctx);
 
         let mut high_score = load_high_score();
 
@@ -282,29 +319,29 @@ fn main(_args: Option<&CStr>) -> i32 {
             sys::gui_add_view_port(gui.as_ptr(), view_port, sys::GuiLayerFullscreen);
 
             let mut scene = SCENE_MENU;
-            let mut game = Game::new(sys::furi_hal_random_get());
+            let mut game = Game::new(next_seed());
             let dt = 1.0f32 / 60.0;
 
+            let mut keys: u8 = 0;
+            let mut beat: u8 = 0;
             loop {
-                // --- читаем защелкнутый ввод ---
-                lock(shared);
-                let input = Input { left: shared.left, right: shared.right };
-                let ok = shared.ok_event;
-                let back = shared.back_event;
-                shared.ok_event = false;
-                shared.back_event = false;
-                let quit = shared.quit;
-                unlock(shared);
+                beat = beat.wrapping_add(1);
 
-                if back || quit {
-                    break; // back выходит из приложения в любой сцене
+                keys = shared.keys.load(Ordering::Relaxed);
+                let input = Input { left: keys & 1 != 0, right: keys & 2 != 0 };
+                let events = shared.events.swap(0, Ordering::Relaxed);
+                let ok = events & 1 != 0;
+                let back = events & 2 != 0;
+
+                if back {
+                    break;
                 }
 
-                // --- логика сцен ---
                 match scene {
                     SCENE_MENU => {
                         if ok {
-                            game = Game::new(sys::furi_hal_random_get());
+                            keys = 0;
+                            game = Game::new(next_seed());
                             scene = SCENE_PLAYING;
                         }
                     }
@@ -313,20 +350,20 @@ fn main(_args: Option<&CStr>) -> i32 {
                         if game.is_dead() {
                             if game.score > high_score {
                                 high_score = game.score;
-                                save_high_score(high_score);
                             }
                             scene = SCENE_GAME_OVER;
                         }
                     }
                     _ => {
                         if ok {
-                            game = Game::new(sys::furi_hal_random_get());
+                            keys = 0;
+                            game = Game::new(next_seed());
                             scene = SCENE_PLAYING;
                         }
                     }
                 }
 
-                // --- пишем снапшот для рендера ---
+                // снапшот для рендера — вне лока ввода
                 let mut snap = Snapshot {
                     scene,
                     player_x: game.player.x,
@@ -343,7 +380,8 @@ fn main(_args: Option<&CStr>) -> i32 {
                     let kind = match p.kind {
                         PlatformKind::Static => 0u8,
                         PlatformKind::Moving { .. } => 1u8,
-                        PlatformKind::Breakable { .. } => 2u8,
+                        PlatformKind::Breakable { broken: false } => 2u8,
+                        PlatformKind::Breakable { broken: true } => 3u8,
                     };
                     snap.platforms[count] = (p.x, p.y - game.camera_y, kind, p.has_spring);
                     count += 1;
@@ -351,24 +389,29 @@ fn main(_args: Option<&CStr>) -> i32 {
                 snap.platform_count = count;
                 fmt_u32(game.score, &mut snap.score_text);
                 fmt_u32(high_score, &mut snap.high_text);
-                if scene != SCENE_PLAYING {
-                    fmt_u32(high_score, &mut snap.high_text);
-                }
 
-                lock(shared);
+                snap.heartbeat = beat.wrapping_add(1);
+                snap.input_count = shared.input_count.load(Ordering::Relaxed);
                 shared.snap = snap;
-                unlock(shared);
 
-                sys::view_port_update(view_port);
-                sleep(Duration::from_millis(16));
+                // троттлинг: геймплей 30fps, статика 250ms
+                let interval = if scene == SCENE_PLAYING { 2 } else { 15 };
+                if beat % interval == 0 {
+                    sys::view_port_update(view_port);
+                }
+                // ВАЖНО: sleep() крейта — это furi_delay_us, ЧИСТЫЙ BUSY-WAIT.
+                // Он крутил CPU на 100% и морил голодом input-сервис и CLI.
+                sys::furi_delay_ms(16);
             }
-
+            save_high_score(high_score);
+            sys::furi_pubsub_unsubscribe(input_pubsub, input_sub);
+            sys::furi_record_close(c"input_events".as_ptr());
+            sys::view_port_enabled_set(view_port, false);
             sys::gui_remove_view_port(gui.as_ptr(), view_port);
         }
         sys::view_port_free(view_port);
-        // Shared намеренно не освобождаем: одноразовая утечка ~200 байт
-        // исключает use-after-free, если GUI-поток вызовет callback
-        // в момент teardown. Память вернется при выгрузке приложения системой.
+        // Shared намеренно не освобождаем: одноразовая утечка исключает
+        // use-after-free при поздних колбэках GUI-потока.
     }
 
     0

@@ -12,9 +12,9 @@ pub const PLATFORM_W: f32 = 20.0;
 pub const PLATFORM_H: f32 = 4.0;
 pub const MAX_PLATFORMS: usize = 16;
 
-pub const GRAVITY: f32 = 520.0;
-pub const JUMP_VELOCITY: f32 = -250.0;
-pub const SPRING_VELOCITY: f32 = -430.0;
+pub const GRAVITY: f32 = 400.0;
+pub const JUMP_VELOCITY: f32 = -195.0;
+pub const SPRING_VELOCITY: f32 = -310.0;
 pub const HORIZONTAL_SPEED: f32 = 55.0;
 pub const MOVING_PLATFORM_SPEED: f32 = 22.0;
 
@@ -138,10 +138,11 @@ impl Game {
         // --- горизонтальное движение с wrap-around ---
         self.player.x += input.axis() * HORIZONTAL_SPEED * dt;
         let half = PLAYER_W / 2.0;
+        let span = SCREEN_W + PLAYER_W; // от -half до SCREEN_W+half
         if self.player.x < -half {
-            self.player.x += SCREEN_W + PLAYER_W / 2.0;
+            self.player.x += span;
         } else if self.player.x > SCREEN_W + half {
-            self.player.x -= SCREEN_W + PLAYER_W / 2.0;
+            self.player.x -= span;
         }
 
         // --- вертикальная физика ---
@@ -154,6 +155,12 @@ impl Game {
         for p in self.platforms.iter_mut() {
             if !p.active {
                 continue;
+            }
+            if matches!(p.kind, PlatformKind::Breakable { broken: true }) {
+                p.y += 220.0 * dt; // сломанная падает
+                if p.y > self.camera_y + SCREEN_H + 20.0 {
+                    p.active = false;
+                }
             }
             if let PlatformKind::Moving { vel } = &mut p.kind {
                 p.x += *vel * dt;
@@ -175,7 +182,7 @@ impl Game {
             let mut bounced = false;
             for pi in 0..MAX_PLATFORMS {
                 let p = self.platforms[pi];
-                if !p.active {
+                if !p.active || matches!(p.kind, PlatformKind::Breakable { broken: true }) {
                     continue;
                 }
                 let top = p.y;
@@ -188,21 +195,13 @@ impl Game {
                 if !horiz {
                     continue;
                 }
-                match p.kind {
-                    PlatformKind::Breakable { .. } => {
-                        // ломается без отскока
-                        if let PlatformKind::Breakable { broken } = &mut self.platforms[pi].kind {
-                            *broken = true;
-                        }
-                        self.platforms[pi].active = false;
-                    }
-                    _ => {
-                        self.player.y = top - PLAYER_H;
-                        self.player.vy =
-                            if p.has_spring { SPRING_VELOCITY } else { JUMP_VELOCITY };
-                        bounced = true;
-                    }
+                // отскок есть всегда; ломающаяся при этом трескается
+                self.player.y = top - PLAYER_H;
+                self.player.vy = if p.has_spring { SPRING_VELOCITY } else { JUMP_VELOCITY };
+                if let PlatformKind::Breakable { broken } = &mut self.platforms[pi].kind {
+                    *broken = true;
                 }
+                bounced = true;
                 if bounced {
                     break;
                 }
@@ -255,7 +254,7 @@ impl Game {
         // сложность: 0..1 на протяжении первых ~2000 очков
         let diff = (self.score as f32 / 2000.0).min(1.0);
 
-        let gap = self.rng.range_f32(26.0, 34.0 + 12.0 * diff);
+        let gap = self.rng.range_f32(22.0, 30.0 + 8.0 * diff);
         let y = self.gen_top_y - gap;
         let x = self.rng.range_f32(0.0, SCREEN_W - PLATFORM_W);
 
@@ -354,9 +353,8 @@ mod tests {
     }
 
     #[test]
-    fn breakable_no_bounce() {
+    fn breakable_bounces_once_then_breaks() {
         let mut g = Game::new(1);
-        // подменяем стартовую платформу на ломающуюся
         g.platforms[0].kind = PlatformKind::Breakable { broken: false };
         let px = g.platforms[0].x + PLATFORM_W / 2.0;
         let top = g.platforms[0].y;
@@ -364,8 +362,16 @@ mod tests {
         g.player.y = top - PLAYER_H - 1.0;
         g.player.vy = 100.0;
         g.step(Input::default(), DT);
-        assert!(g.player.vy > 0.0, "ломающаяся платформа не должна отскакивать");
-        assert!(!g.platforms[0].active, "должна сломаться/исчезнуть");
+        assert!(g.player.vy < 0.0, "первый контакт должен дать отскок");
+        assert!(matches!(g.platforms[0].kind, PlatformKind::Breakable { broken: true }));
+        assert!(g.platforms[0].active, "остается видимой пока падает");
+        // повторного отскока нет: платформа больше не коллидирует
+        g.player.x = px;
+        g.player.y = top - PLAYER_H - 1.0;
+        g.player.vy = 100.0;
+        let vy_before = g.player.vy;
+        g.step(Input::default(), DT);
+        assert!(g.player.vy > 0.0, "сломанная не дает отскок, before={vy_before}");
     }
 
     #[test]
