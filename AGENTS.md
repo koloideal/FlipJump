@@ -14,9 +14,9 @@ cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 # .fap: rust/target/thumbv7em-none-eabihf/release/flipjump
 
 # C-версия: cd c && ufbt  (готовый dist/flipjump.fap)
-# ufbt пинится на официальный SDK 1.3.4 (API 86.0 — минимальный практичный, иначе алерт APP>FW):
-#   ufbt update --hw-target 7 --url "https://update.flipperzero.one/builds/firmware/1.3.4/flipper-z-f7-sdk-1.3.4.zip"
-# Против latest official SDK тоже обязано собираться (CI матрица compat+latest).
+# ufbt на официальном release SDK (latest). Лоадер требует ТОЧНОГО совпадения API major
+# с прошивкой, иначе bypassable-ворнинг "App Too Old/New, Continue anyways?" —
+# единым .fap все прошивки не покрыть, каталог решает это сборкой под каждый API.
 # host-тесты C-ядра: cd c/hosttest && gcc -O2 -o test_core test_core.c ../core/game.c -lm && ./test_core
 # деплой (нужен venv с pyserial+colorlog, ufbt-скрипты в ~/.ufbt/current/scripts):
 fuser -k /dev/ttyACM0 2>/dev/null; sleep 1

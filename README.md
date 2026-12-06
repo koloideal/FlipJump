@@ -21,7 +21,7 @@ The game exists twice: as a `no_std` Rust crate and as a pure C application, sha
 
 ## 📥 Installing
 
-Download the `.fap` from the [latest release](../../releases) or build it yourself, then copy it to `apps/Games/` on your Flipper's SD card. Requires firmware API 86.0+ — runs on official firmware 1.3.4 and up, as well as Momentum, Unleashed and other forks.
+Download the `.fap` from the [latest release](../../releases) or build it yourself, then copy it to `apps/Games/` on your Flipper's SD card. Built for the latest official firmware (API 88.x). On other firmware versions the loader may show a one-tap "Continue" warning — the Flipper loader requires the app's API major to match the firmware's exactly, so no single `.fap` can cover every firmware family. The Apps Catalog builds per-firmware and never shows warnings.
 
 ## 🔨 Building
 
@@ -35,11 +35,9 @@ cargo build --target thumbv7em-none-eabihf -p flipjump-fap --release
 C (requires [ufbt](https://github.com/flipperdevices/flipperzero-ufbt)):
 
 ```console
-ufbt update --hw-target 7 --url "https://update.flipperzero.one/builds/firmware/1.3.4/flipper-z-f7-sdk-1.3.4.zip"
+ufbt update --channel release
 cd c && ufbt
 ```
-
-The pinned official 1.3.4 SDK stamps the lowest practical API version (86.0) — the build is plain official firmware API, no fork-specific features. The code also compiles cleanly against the latest release SDK (`ufbt update --channel release`).
 
 Run the core tests on the host:
 

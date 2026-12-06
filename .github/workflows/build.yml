@@ -8,21 +8,13 @@ on:
 jobs:
   c-build:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        sdk: [compat, latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
       - run: pip install ufbt
-      - name: Pin official SDK 1.3.4 (API 86.0, widest compatibility)
-        if: matrix.sdk == 'compat'
-        run: ufbt update --hw-target 7 --url "https://update.flipperzero.one/builds/firmware/1.3.4/flipper-z-f7-sdk-1.3.4.zip"
-      - name: Use latest official release SDK
-        if: matrix.sdk == 'latest'
-        run: ufbt update --channel release
+      - run: ufbt update --channel release
       - name: Build C version
         run: cd c && ufbt
       - name: Run C core host tests
@@ -32,7 +24,7 @@ jobs:
           ./test_core
       - uses: actions/upload-artifact@v4
         with:
-          name: flipjump-c-fap-${{ matrix.sdk }}
+          name: flipjump-c-fap
           path: c/dist/*.fap
 
   rust-build:
